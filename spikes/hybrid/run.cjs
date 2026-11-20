@@ -1,5 +1,5 @@
 // Runs the hybrid spike page in headless Chromium and prints the results (cloud path through the real project).
-const { chromium } = require("/Users/gvidogvido/file-assistant/parallax/node_modules/playwright");
+const { chromium } = require("playwright");
 (async () => {
   const b = await chromium.launch();
   const p = await b.newPage();

@@ -1,6 +1,6 @@
 // Drives real Chrome (not Playwright's Chromium) with a dedicated profile to test on-device availability and offline answers.
 // usage: node probe.cjs <step>   steps: availability | download | online | offline
-const { chromium } = require("/Users/gvidogvido/file-assistant/parallax/node_modules/playwright");
+const { chromium } = require("playwright");
 const path = require("path");
 const PROFILE = path.join(__dirname, ".chrome-profile");
 const URL = "http://localhost:5179/spikes/offline/index.html" + (process.argv[3] === "prefer" ? "?mode=prefer" : "");

@@ -1,5 +1,5 @@
 {
-  "name": "skyguide",
+  "name": "farside",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -17,6 +17,7 @@
   },
   "devDependencies": {
     "firebase-tools": "14.24.0",
+    "playwright": "1.64.0",
     "typescript": "5.9.3",
     "vite": "7.1.4",
     "vitest": "3.2.4"

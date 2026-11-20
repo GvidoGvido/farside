@@ -1,4 +1,4 @@
-const { chromium } = require("/Users/gvidogvido/file-assistant/parallax/node_modules/playwright");
+const { chromium } = require("playwright");
 (async () => {
   const ctx = await chromium.launchPersistentContext(require("path").join(__dirname, ".chrome-profile"), { channel: "chrome", headless: false });
   const p = ctx.pages()[0] || (await ctx.newPage());
