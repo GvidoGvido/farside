@@ -124,3 +124,13 @@ body:not(.preview) #annot { display: none; }
 .a-sat { font: 600 11px 'JetBrains Mono', monospace; color: #9effd6; letter-spacing: .1em; }
 body.ar .a-con { font-size: 19px; }
 @media (max-width: 760px) { .a-star { font-size: 11px; } .a-con { font-size: 15px; } .a-dso { font-size: 10px; } }
+
+/* ---------------------------------------------------------------- object cards (src/app/inspect.ts) */
+.card.obj .kicker { font: 500 10.5px 'JetBrains Mono', monospace; letter-spacing: .2em; text-transform: uppercase; color: var(--amber); }
+.card.obj h2 { font: 400 38px/1 'Instrument Serif', serif; margin: 6px 0 2px; }
+.card.obj .sub { font: 400 12px 'JetBrains Mono', monospace; color: var(--faint); margin-bottom: 4px; }
+.card.obj .stats { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 12px 0; font-size: 13.5px; }
+.card.obj dt { color: var(--faint); }
+.card.obj dd { margin: 0; color: var(--ink); }
+.card.obj .desc { font-size: 15.5px; line-height: 1.5; margin: 10px 0 2px; color: var(--ink); }
+.card.obj .desc-src { font: 400 10.5px 'JetBrains Mono', monospace; color: var(--faint); letter-spacing: .04em; }

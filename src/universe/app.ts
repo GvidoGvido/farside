@@ -1178,6 +1178,8 @@ export class ParallaxSystem extends createSystem({}) {
     holo.root.position.copy(lay.holo);
     pnl.mesh.position.copy(lay.panel); pnl.mesh.rotation.y = lay.panelYaw;
     root.add(holo.root, pnl.mesh);
+    // Farside shows the object's facts in its app card; in the app the 3D model stays, the floating text panel does not
+    if (!ctx.world.session) pnl.mesh.visible = false;
     // planets and the Moon: the real one swells up in the sky, into the same place a model would sit
     const big = c.kind === 'planet' || c.kind === 'moon';
     if (big) {

@@ -73,6 +73,18 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     },
   });
 
+  const describer: GenerativeModel = getGenerativeModel(ai, {
+    mode,
+    onDeviceParams: {
+      createOptions: { expectedInputs: LANG, expectedOutputs: LANG, initialPrompts: [{ role: "system", content: CARD_SYSTEM }] } as never,
+    },
+    inCloudParams: {
+      model: "gemini-3.5-flash-lite",
+      systemInstruction: CARD_SYSTEM,
+      generationConfig: { temperature: 0.4, maxOutputTokens: 160, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
+    },
+  });
+
   const LM = (globalThis as unknown as { LanguageModel?: { availability(o: unknown): Promise<string> } }).LanguageModel;
   /** True when Gemini Nano can answer right now (downloaded, supported browser) and the mode allows it. */
   async function localReady(): Promise<boolean> {
@@ -93,6 +105,19 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
   return {
     /** Starts the one-time Gemini Nano download; must be called from a user gesture. */
     prepare: (onProgress?: (fraction: number) => void) => understand.initializeDeviceModel(onProgress),
+
+    /** Writes the description for an object card from its facts, streamed; falls back to null when no model runs. */
+    async describe(facts: Record<string, unknown>, onText?: (soFar: string, source: Source) => void): Promise<{ text: string | null; step: Step }> {
+      const t = performance.now();
+      try {
+        const r = await describer.generateContentStream(`Facts (JSON): ${JSON.stringify(facts)}`);
+        let text = "", source: Source = "in_cloud";
+        for await (const chunk of r.stream) { source = chunk.inferenceSource as Source; text += chunk.text(); onText?.(text, source); }
+        return { text: text.trim(), step: { source, ms: Math.round(performance.now() - t) } };
+      } catch (e) {
+        return { text: null, step: { source: "rules", ms: Math.round(performance.now() - t), error: (e as Error).message } };
+      }
+    },
 
     /**
      * Answers a question, reporting each stage as it happens so the UI can show real progress:
@@ -145,6 +170,11 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     },
   };
 }
+
+export const CARD_SYSTEM =
+  "You write the description on an object card in a stargazing app. Two short sentences: what it is, then the one fact " +
+  "that makes it worth looking at. Use only the facts given in JSON; never add numbers that are not in them. " +
+  "Plain words, no markdown, no lists, no greeting.";
 
 export type GuideEvents = {
   understood?: (action: Action, step: Step) => void;

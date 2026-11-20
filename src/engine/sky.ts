@@ -104,3 +104,31 @@ export function nextSunAltitude(alt: number, direction: 1 | -1, date: Date, obse
 export function nakedEyeLimit(d: Darkness): number {
   return d === "day" ? -3.5 : d === "civil twilight" ? -1 : d === "nautical twilight" ? 1.5 : d === "astronomical twilight" ? 4.5 : 6;
 }
+
+/**
+ * Where a fixed object (star, cluster, galaxy) with J2000 catalogue coordinates is for an observer right now:
+ * precession and nutation to the date, Earth's rotation, the observer's horizon. Degrees.
+ */
+export function altAzOfJ2000(raDeg: number, decDeg: number, date: Date, observer: Observer): { alt: number; altApparent: number; az: number } {
+  const ra = raDeg * Math.PI / 180, dec = decDeg * Math.PI / 180;
+  const v = new A.Vector(Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec), A.MakeTime(date));
+  const hor = A.RotateVector(A.Rotation_EQJ_HOR(A.MakeTime(date), toObserver(observer)), v);
+  const sph = A.HorizonFromVector(hor, "normal");
+  const alt = Math.asin(Math.max(-1, Math.min(1, hor.z))) * 180 / Math.PI;
+  return { alt, altApparent: sph.lat, az: sph.lon };
+}
+
+/** Next rise, highest point and set of a fixed J2000 object within a day, sampled at 2-minute steps (no ephemeris needed). */
+export function riseSetJ2000(raDeg: number, decDeg: number, date: Date, observer: Observer) {
+  let prev = altAzOfJ2000(raDeg, decDeg, date, observer).altApparent;
+  let rise: Date | null = null, set: Date | null = null, transit: Date | null = null, best = prev;
+  for (let m = 2; m <= 1440; m += 2) {
+    const t = new Date(date.getTime() + m * 60000);
+    const a = altAzOfJ2000(raDeg, decDeg, t, observer).altApparent;
+    if (!rise && prev < 0 && a >= 0) rise = t;
+    if (!set && prev >= 0 && a < 0) set = t;
+    if (a > best) { best = a; transit = t; }
+    prev = a;
+  }
+  return { rise, set, transit: best > altAzOfJ2000(raDeg, decDeg, date, observer).altApparent ? transit : null, transitAlt: best };
+}

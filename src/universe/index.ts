@@ -99,7 +99,7 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
     if (ar && !(await startAR())) return;
     document.body.classList.add('preview');
     if (ar) document.body.classList.add('ar');
-    if (!shellReady) { shellReady = true; initShell({ obs, phone, startAR }); }
+    if (!shellReady) { shellReady = true; initShell({ obs, phone, startAR, data }); }
   };
   enter.textContent = phone ? 'Point at the sky' : 'Open the sky';
   ($('preview') as HTMLButtonElement).style.display = phone ? '' : 'none';

@@ -5,6 +5,9 @@ import { createGuide, type Source } from "../ai/guide";
 import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
+import { showCard } from "./inspect";
+import type { AnnotationTarget } from "../universe/annotate.js";
+import type { Data } from "../universe/data.js";
 
 /** What the shell needs from Parallax's system (see the Farside app API in src/universe/app.ts). */
 type Universe = {
@@ -16,7 +19,7 @@ type Universe = {
   screenMode(): void;
 };
 type Obs = { lat: number; lon: number; label: string };
-export type ShellOptions = { obs: Obs; phone: boolean; startAR: () => Promise<boolean> };
+export type ShellOptions = { obs: Obs; phone: boolean; startAR: () => Promise<boolean>; data: Data };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const universe = () => (window as unknown as { __px?: Universe }).__px;
@@ -93,6 +96,17 @@ export function initShell(opts: ShellOptions) {
     $("chips").append(b);
   }
   (window as unknown as { __ask: (q: string) => Promise<void> }).__ask = (q) => ask(q, obs);
+
+  // ---------------------------------------------------------------- object cards (tap any label)
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  addEventListener("farside:inspect", (e) => {
+    showCard((e as CustomEvent<AnnotationTarget>).detail, {
+      data: opts.data, tz, guide,
+      observer: () => ({ lat: obs.lat, lon: obs.lon, elevationM: 0 }),
+      ask: (q) => ask(q, obs),
+      centre: (name) => universe()?.turnTo(name),
+    });
+  });
 }
 
 // ---------------------------------------------------------------- answer card

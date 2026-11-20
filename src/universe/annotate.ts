@@ -67,7 +67,7 @@ export class Annotator {
       const m = new THREE.Vector3();
       for (const i of idx) m.add(sky.starDirs[i]);
       m.normalize();
-      this.items.push({ id: 'c:' + con.id, kind: 'con', text: LATIN[con.id] ?? con.name, dir: m, prio: 500, mag: 0, target: { kind: 'constellation', id: con.id, name: con.name } });
+      this.items.push({ id: 'c:' + con.id, kind: 'con', text: LATIN[con.id] ?? con.name, dir: m, prio: 500, mag: 0, target: { kind: 'constellation', id: con.id, name: LATIN[con.id] ?? con.name } });
     }
   }
 
