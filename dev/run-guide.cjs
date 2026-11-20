@@ -9,7 +9,7 @@ const { chromium } = require("playwright");
   for (const q of process.argv.slice(2)) {
     await p.evaluate((q) => window.__ask(q), q);
     const a = await p.evaluate(() => window.__last);
-    console.log(`\nQ: ${q}\n   action: ${JSON.stringify(a.action)}\n   understood: ${a.understood.source} ${a.understood.ms}ms${a.understood.error ? " ERR " + a.understood.error.slice(0, 120) : ""}\n   answered:   ${a.answered.source} ${a.answered.ms}ms${a.answered.error ? " ERR " + a.answered.error.slice(0, 120) : ""}\n   A: ${a.text}`);
+    console.log(`\nQ: ${q}   [${a.path}, first words after ${a.firstTextMs} ms, done ${a.totalMs} ms]\n   action: ${JSON.stringify(a.action)}\n   understood: ${a.understood.source} ${a.understood.ms}ms${a.understood.error ? " ERR " + a.understood.error.slice(0, 120) : ""}\n   answered:   ${a.answered.source} ${a.answered.ms}ms${a.answered.error ? " ERR " + a.answered.error.slice(0, 120) : ""}\n   A: ${a.text}`);
   }
   await b.close();
 })();

@@ -34,7 +34,10 @@ function render(a: Answer) {
 
 async function ask(q: string) {
   if (!q.trim()) return;
-  const a = await guide.ask(q, observer);
+  const t = performance.now();
+  let firstText = 0;
+  const a = await guide.ask(q, observer, { on: { text: () => { if (!firstText) firstText = Math.round(performance.now() - t); } } });
+  (a as unknown as { firstTextMs: number }).firstTextMs = firstText;
   render(a);
   (window as unknown as { __last: Answer }).__last = a;
 }

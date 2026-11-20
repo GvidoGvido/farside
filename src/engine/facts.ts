@@ -107,3 +107,24 @@ export function factsFor(action: Action, now: Date, observer: Observer, tz: stri
 }
 
 export type { SolarSystemBody };
+
+/**
+ * A compact picture of the whole Solar System sky at one moment: enough for a model to answer most questions
+ * in a single pass (used on the cloud path, where every round trip costs seconds).
+ */
+export function skySnapshot(now: Date, observer: Observer, tz: string) {
+  const sky = darkness(now, observer);
+  const limit = nakedEyeLimit(sky.state);
+  return {
+    time: fmtTime(now, tz),
+    sky: sky.state,
+    bodies: SOLAR_SYSTEM.filter((b) => b !== "Sun").map((b) => {
+      const p = position(b, now, observer);
+      const rs = riseSet(b, now, observer);
+      return {
+        name: b, altitude_deg: round(p.altApparent), direction: compass(p.az), magnitude: round(p.mag),
+        visible: p.altApparent > 2 && p.mag <= limit, rises: fmtTime(rs.rise, tz), sets: fmtTime(rs.set, tz),
+      };
+    }),
+  };
+}

@@ -5,16 +5,23 @@
 //    and Firebase AI Logic falls back to Gemini in the cloud where there is no local model (phones, other browsers).
 //  · On-device inference is single-turn and has no function calling, so the "tool use" happens here in code:
 //    the model picks the action as structured JSON, the engine computes, the model words the result.
+//  · Without a local model every cloud round trip costs seconds, so that path is a single pass: fast rules read the
+//    question (the sky can point at the target immediately), and one cloud call answers from the facts plus a compact
+//    snapshot of the whole sky, so it can still handle questions the rules misread.
 //  · If no model can run at all (offline and no local model), rules + the engine still answer common questions.
 import { getGenerativeModel, InferenceMode, ThinkingLevel, type AI, type GenerativeModel } from "firebase/ai";
 import { actionJsonSchema, actionSchema, guessAction, parseAction, type Action } from "./action";
-import { factsFor, type Facts } from "../engine/facts";
+import { factsFor, skySnapshot, type Facts } from "../engine/facts";
 import type { Observer } from "../engine/sky";
 
 export type Source = "on_device" | "in_cloud" | "rules";
 export type Step = { source: Source; ms: number; error?: string };
+/** two_step: understand → facts → answer (on-device, where calls are local and cheap).
+ *  single_pass: rules point the sky at once, one cloud call answers from the facts plus a whole-sky snapshot. */
+export type Path = "two_step" | "single_pass";
 export type Answer = {
   question: string;
+  path: Path;
   action: Action;
   understood: Step;
   facts: Facts;
@@ -66,6 +73,13 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     },
   });
 
+  const LM = (globalThis as unknown as { LanguageModel?: { availability(o: unknown): Promise<string> } }).LanguageModel;
+  /** True when Gemini Nano can answer right now (downloaded, supported browser) and the mode allows it. */
+  async function localReady(): Promise<boolean> {
+    if (mode === InferenceMode.ONLY_IN_CLOUD || mode === InferenceMode.PREFER_IN_CLOUD || !LM) return false;
+    try { return (await LM.availability({ expectedInputs: LANG, expectedOutputs: LANG })) === "available"; } catch { return false; }
+  }
+
   async function run<T>(fn: () => Promise<{ value: T; source: Source }>, fallback: () => T): Promise<{ value: T; step: Step }> {
     const t = performance.now();
     try {
@@ -80,29 +94,64 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     /** Starts the one-time Gemini Nano download; must be called from a user gesture. */
     prepare: (onProgress?: (fraction: number) => void) => understand.initializeDeviceModel(onProgress),
 
-    async ask(question: string, observer: Observer, now = new Date(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone): Promise<Answer> {
+    /**
+     * Answers a question, reporting each stage as it happens so the UI can show real progress:
+     * understood (the action, ~instant on-device) → facts (the engine, milliseconds) → text (streamed) → done.
+     */
+    async ask(
+      question: string,
+      observer: Observer,
+      opts: { now?: Date; tz?: string; on?: GuideEvents; signal?: AbortSignal } = {},
+    ): Promise<Answer> {
+      const { now = new Date(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone, on = {} } = opts;
       const t0 = performance.now();
-      const understood = await run(
+      const path: Path = (await localReady()) ? "two_step" : "single_pass";
+      const understood = path === "single_pass"
+        ? { value: guessAction(question), step: { source: "rules" as Source, ms: 0 } }
+        : await run(
         async () => {
-          const r = await understand.generateContent(`Question: ${question}`);
+          const r = await understand.generateContent(`Question: ${question}`, { signal: opts.signal });
           const action = parseAction(r.response.text());
           if (!action) throw new Error("model returned no valid action");
           return { value: action, source: r.response.inferenceSource as Source };
         },
         () => guessAction(question),
       );
-      const facts = factsFor(understood.value, now, observer, tz);
+      on.understood?.(understood.value, understood.step);
+      const facts: Facts = factsFor(understood.value, now, observer, tz);
+      if (path === "single_pass") facts.whole_sky = skySnapshot(now, observer, tz);
+      on.facts?.(facts);
       const answered = await run(
         async () => {
-          const r = await answer.generateContent(`Question: ${question}\nFacts (JSON): ${JSON.stringify(facts)}`);
-          return { value: r.response.text().trim(), source: r.response.inferenceSource as Source };
+          const r = await answer.generateContentStream(`Question: ${question}\nFacts (JSON): ${JSON.stringify(facts)}`, { signal: opts.signal });
+          let text = "";
+          let source: Source = "in_cloud";
+          for await (const chunk of r.stream) {
+            source = chunk.inferenceSource as Source;
+            text += chunk.text();
+            on.text?.(text, source);
+          }
+          return { value: text.trim(), source };
         },
-        () => templateAnswer(understood.value, facts),
+        () => {
+          const text = templateAnswer(understood.value, facts);
+          on.text?.(text, "rules");
+          return text;
+        },
       );
-      return { question, action: understood.value, understood: understood.step, facts, text: answered.value, answered: answered.step, totalMs: Math.round(performance.now() - t0) };
+      const result: Answer = { question, path, action: understood.value, understood: understood.step, facts, text: answered.value, answered: answered.step, totalMs: Math.round(performance.now() - t0) };
+      on.done?.(result);
+      return result;
     },
   };
 }
+
+export type GuideEvents = {
+  understood?: (action: Action, step: Step) => void;
+  facts?: (facts: Facts) => void;
+  text?: (soFar: string, source: Source) => void;
+  done?: (answer: Answer) => void;
+};
 
 /** A plain-words answer straight from the facts, for when no model is available. */
 export function templateAnswer(action: Action, f: Facts): string {
