@@ -8,7 +8,7 @@ export const BEARINGS = [0, 45, 90, 135, 180, 225, 270, 315] as const;
 const HOURLY = [
   "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "precipitation_probability", "precipitation", "weather_code",
   "cape", "visibility", "temperature_2m", "dew_point_2m", "wind_speed_850hPa", "wind_direction_850hPa",
-  "wind_speed_500hPa", "wind_direction_500hPa", "geopotential_height_700hPa", "geopotential_height_300hPa",
+  "wind_speed_500hPa", "wind_direction_500hPa", "geopotential_height_700hPa", "geopotential_height_300hPa", "snow_depth",
 ] as const;
 
 export type Point = { bearing: number; km: number; lat: number; lon: number };
@@ -19,6 +19,7 @@ export type Hour = {
   t: number; td: number;
   wind850: { kmh: number; from: number }; wind500: { kmh: number; from: number };
   z700: number; z300: number; // m
+  snowDepth?: number; // m
 };
 export type Forecast = { fetched: string; source: string; points: Point[]; hours: Hour[][]; timezone: string };
 
@@ -36,7 +37,7 @@ export function gridPoints(lat: number, lon: number): Point[] {
   return pts;
 }
 
-const CACHE = "farside-weather-v1";
+const CACHE = "farside-weather-v2";
 
 /** Fetches (or reuses a cached) forecast. Falls back to the cache when offline; null if there is neither. */
 export async function getForecast(lat: number, lon: number, opts: { maxAgeMin?: number; fetchFn?: typeof fetch } = {}): Promise<Forecast | null> {
@@ -73,6 +74,7 @@ function toHours(j: { hourly: Record<string, (number | string | null)[]> }): Hou
     wind850: { kmh: n("wind_speed_850hPa", i), from: n("wind_direction_850hPa", i) },
     wind500: { kmh: n("wind_speed_500hPa", i), from: n("wind_direction_500hPa", i) },
     z700: n("geopotential_height_700hPa", i) || 3000, z300: n("geopotential_height_300hPa", i) || 9100,
+    snowDepth: n("snow_depth", i),
   }));
 }
 

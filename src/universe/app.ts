@@ -143,6 +143,7 @@ export class ParallaxSystem extends createSystem({}) {
     this.sky = buildSky(data, tex, px);
     world.scene.add(this.sky.sky, this.sky.local, this.hud, this.dock, this.epoch.hud);
     this.annot = new Annotator(data, this.sky);
+    this.annot.occludes = (w) => this.land.group.visible && this.land.occludes(this.annotTmp.copy(w).transformDirection(this.annotInv));
     this.annot.onPick = (t: AnnotationTarget) => {
       // stars, planets, the Moon and satellites open in the universe as well; everything gets a Farside card
       if (t.kind === 'candidate') this.openName(t.cand.name);
@@ -259,12 +260,19 @@ export class ParallaxSystem extends createSystem({}) {
     if (!show) return;
     const d = this.now();
     if (t - this.wxT > (this.lapse ? 0.2 : 10)) { this.wxT = t; this.wx.setTime(d); this.labelClouds(this.wx.forecast!, d); }
-    // the Sun and Moon in the horizon frame (the frame is turned by the alignment yaw)
-    const toLocal = (name: string) => { const w = this.dirOf(name); return w ? w.applyAxisAngle(new THREE.Vector3(0, 1, 0), -this.yaw) : new THREE.Vector3(0, -1, 0); };
-    const obs = { lat: ctx.obs.lat, lon: ctx.obs.lon, elevationM: 0 };
-    if (t - this.moonLitT > 60) { this.moonLitT = t; this.moonLit = enginePos('Moon', d, obs).phase; }
-    this.wx.update(this.sunAltNow, toLocal('Sun'), toLocal('Moon'), this.moonLit, ar ? 0.75 : 1);
+    const sl = this.lightsLocal(t);
+    this.wx.update(this.sunAltNow, sl.sun, sl.moon, this.moonLit, ar ? 0.75 : 1);
   }
+  /** The Sun and Moon in the horizon frame (turned by the alignment yaw), and the Moon's lit fraction. */
+  private lightsLocal(t: number) {
+    if (this.slT === t && this.sl) return this.sl;
+    const toLocal = (name: string) => { const w = this.dirOf(name); return w ? w.applyAxisAngle(new THREE.Vector3(0, 1, 0), -this.yaw) : new THREE.Vector3(0, -1, 0); };
+    if (t - this.moonLitT > 60) { this.moonLitT = t; this.moonLit = enginePos('Moon', this.now(), { lat: ctx.obs.lat, lon: ctx.obs.lon, elevationM: 0 }).phase; }
+    this.slT = t; this.sl = { sun: toLocal('Sun'), moon: toLocal('Moon') };
+    return this.sl;
+  }
+  private annotInv = new THREE.Matrix4(); private annotTmp = new THREE.Vector3();
+  private sl: { sun: THREE.Vector3; moon: THREE.Vector3 } | null = null; private slT = -1;
   private moonLit = 0.5; private moonLitT = -99; private cloudHour = -1;
   /** One label per cloud layer, over where that layer is thickest (or overhead when it covers you). */
   private labelClouds(f: Forecast, d: Date) {
@@ -295,6 +303,7 @@ export class ParallaxSystem extends createSystem({}) {
   /** Uses a forecast for the clouds, their labels and the guide (also a test hook). */
   useForecast(f: Forecast | null) {
     this.wx.setForecast(f, this.now()); this.cloudHour = -1; this.wxT = -99;
+    if (f) { const h = f.hours[0][hourAt(f, this.now()).i]; this.land.setGround(h.snowDepth ?? 0, h.t); }
     window.dispatchEvent(new CustomEvent('farside:weather', { detail: f }));
   }
   /** Switches the forecast clouds on or off (Layers). */
@@ -505,6 +514,7 @@ export class ParallaxSystem extends createSystem({}) {
       for (const b of this.sky.bodies) b.tag.visible = !labelled;
       // how faint the eye can see right now (twilight, night), from Farside's sky engine; refreshed every few seconds
       if (this.t - this.eyeT > 3) { this.eyeT = this.t; const dk = darkness(d, { lat: ctx.obs.lat, lon: ctx.obs.lon, elevationM: 0 }); this.eyeLimit = nakedEyeLimit(dk.state); this.sunAltNow = dk.sunAlt; }
+      this.annotInv.copy(this.sky.local.matrixWorld).invert();
       this.annot.update(cam, this.skyM, labelled && !this.inspect, !this.groundOn, this.eyeLimit, this.sky.local.matrixWorld);
     }
     const sunNow = this.sky.bodies.find((b) => b.name === 'Sun')?.state; if (sunNow) this.small.update(d, obs, sunNow.geo, time, this.sky.place);
@@ -1107,8 +1117,12 @@ export class ParallaxSystem extends createSystem({}) {
     if (this.dustFx.pts.position.distanceTo(this.head) > 2.5) this.dustFx.pts.position.copy(this.head);
     this.glowFx.mat.uniforms.uTime.value = t; this.glowFx.mat.uniforms.uI.value = (ar ? 0.6 : 1) * (1 - this.unfold);
     this.sky.local.visible = this.unfold < 0.4; // in 3D space there is no horizon to stand on
-    this.land.group.visible = !ar && this.groundOn && this.unfold < 0.3; this.land.update(this.sunAltNow, t);
+    this.land.group.visible = !ar && this.groundOn && this.unfold < 0.3;
     this.tickWeather(t, ar);
+    if (this.land.group.visible) {
+      const sl = this.lightsLocal(t);
+      this.land.update(this.sunAltNow, t, { sun: sl.sun, moon: sl.moon, moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1) });
+    }
     // with the countryside as the horizon, Parallax's horizon line would cut through the trees (its ticks stay)
     this.sky.setRing?.(!this.land.group.visible);
     // room dimmer (mixed reality and phone): deeper in 3D space, where you are meant to be out among the stars
@@ -1120,7 +1134,7 @@ export class ParallaxSystem extends createSystem({}) {
     { const gm = this.ground.material as THREE.ShaderMaterial, erase = ctx.world.session || this.phone;
       this.groundK += ((this.groundOn ? 1 - this.unfold : 0) - this.groundK) * 0.05; gm.uniforms.uK.value = this.groundK;
       if (gm.uniforms.uErase.value !== (erase ? 1 : 0)) { gm.uniforms.uErase.value = erase ? 1 : 0; gm.blending = erase ? THREE.CustomBlending : THREE.NormalBlending; Object.assign(gm, { blendSrc: THREE.ZeroFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }); gm.needsUpdate = true; }
-      this.ground.visible = this.groundK > 0.003; this.ground.position.copy(this.head); }
+      this.ground.visible = this.groundK > 0.003 && !this.land.group.visible; this.ground.position.copy(this.head); } // the countryside is the ground
     // the oldest light: sweeps in as a wave, then gently breathes
     { const u = this.cmb.mat.uniforms, want = this.cmbOn && this.cmb.ready ? (ar ? 0.22 : 0.28) : 0;
       u.uI.value += (want - u.uI.value) * 0.03; u.uK.value = Math.min(1, Math.max(0, (t - this.cmbT0) / 5)); u.uTime.value = t;

@@ -557,7 +557,7 @@ export function buildSky(data: Data, tex: Record<string, THREE.Texture>, px: num
   }
   let farFade = 1;
   /** Farside: show or hide the horizon line (the countryside draws the horizon on screen). */
-  const setRing = (on: boolean) => { ring.visible = on; };
+  const setRing = (on: boolean) => { ring.visible = on; ticks.visible = on; };
   return { sky, local, setRing, update, setUnfold, setYears, setPresent, get years() { return years; }, setLens, setFarFade(f: number) { farFade = f; figures.visible = f > 0.01; }, nearGroup, cands, earth: earthG, get helio() { return helio; }, place: placeSolar, satLocal: (i: number, out: THREE.Vector3) => out.set(sp[i * 3], sp[i * 3 + 1], sp[i * 3 + 2]), starDirs: dirs, starPos: spos, starMag: mag, bodies, starMat, figures, exo, dsoGroup, satPts };
 }
 export type Sky = ReturnType<typeof buildSky>;

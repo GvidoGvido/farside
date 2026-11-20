@@ -29,6 +29,8 @@ export class Annotator {
   enabled = true;
   private frame = 0;
   private blocked: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  /** True if a scene direction is hidden behind the land (trees, hills); labels behind it are not shown. */
+  occludes?: (worldDir: THREE.Vector3) => boolean;
   /** Called when a label is clicked. */
   onPick?: (t: AnnotationTarget) => void;
 
@@ -141,6 +143,7 @@ export class Annotator {
       if ((it.kind === 'planet' || it.kind === 'sat' || it.kind === 'moon' || it.kind === 'sun') && 'cand' in it.target && !it.target.cand.visible) continue;
       const d = this.v.copy(it.dir).transformDirection(it.local ? (localM ?? skyM) : skyM);
       if (!belowHorizon && d.y < -0.005) continue;
+      if (!belowHorizon && !it.local && d.y < 0.35 && this.occludes?.(d)) continue;
       const p = d.clone().multiplyScalar(500).add(camPos).project(cam);
       if (p.z > 1 || p.x < -1.05 || p.x > 1.05 || p.y < -1.05 || p.y > 1.05) continue;
       const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H;
