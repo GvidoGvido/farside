@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { Annotator, type AnnotationTarget } from './annotate.js';
 import { darkness, nakedEyeLimit } from '../engine/sky';
 import { landscape } from './landscape.js';
+import { weatherClouds } from './weather-clouds.js';
+import { getForecast, classify, trend, hourAt, type Forecast } from '../engine/weather';
+import { position as enginePos } from '../engine/sky';
 import { createSystem, VisibilityState, type World } from '@iwsdk/core';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
@@ -44,6 +47,8 @@ export class ParallaxSystem extends createSystem({}) {
   annot!: Annotator;
   private eyeLimit = 5; private eyeT = -99; private sunAltNow = -30;
   private land = landscape();
+  /** Farside: forecast clouds where they really are (Open-Meteo, 25 points around you). */
+  wx = weatherClouds(); wxOn = true; private wxT = -99; private wxFetchT = -9999; private wxPos = '';
   private sats: Sat[] = [];
   private yaw = 0;
   private aligned = false;
@@ -181,6 +186,8 @@ export class ParallaxSystem extends createSystem({}) {
       this.sky.cands.push(...this.eggCands); }
     this.glowFx = airglow(); this.sky.local.add(this.glowFx.mesh);
     this.sky.local.add(this.land.group); // Farside: the countryside horizon (screen only; AR shows the real one)
+    this.sky.local.add(this.wx.mesh);
+    try { this.wxOn = localStorage.getItem('fs-clouds') !== 'off'; } catch { /* ignore */ }
     this.shock = shockwave(); this.hud.add(this.shock.mesh);
     this.sats = loadSats(data.tle);
     this.buildHud();
@@ -240,6 +247,58 @@ export class ParallaxSystem extends createSystem({}) {
     if (!this.welcomed) { this.welcomed = true; narrator.play('line:welcome'); }
     this.startTutorial();
   }
+  /** Forecast clouds: fetch (cached, refreshed every 30 min or when you move), follow the app's clock, light them. */
+  private tickWeather(t: number, ar: boolean) {
+    const pos = `${ctx.obs.lat.toFixed(2)},${ctx.obs.lon.toFixed(2)}`;
+    if ((t - this.wxFetchT > 1800 || pos !== this.wxPos) && t - this.wxFetchT > 20) {
+      this.wxFetchT = t; this.wxPos = pos;
+      getForecast(ctx.obs.lat, ctx.obs.lon).then((f) => this.useForecast(f));
+    }
+    const show = this.wxOn && !!this.wx.forecast && this.unfold < 0.3 && this.epoch.years === 0;
+    this.wx.mesh.visible = show;
+    if (!show) return;
+    const d = this.now();
+    if (t - this.wxT > (this.lapse ? 0.2 : 10)) { this.wxT = t; this.wx.setTime(d); this.labelClouds(this.wx.forecast!, d); }
+    // the Sun and Moon in the horizon frame (the frame is turned by the alignment yaw)
+    const toLocal = (name: string) => { const w = this.dirOf(name); return w ? w.applyAxisAngle(new THREE.Vector3(0, 1, 0), -this.yaw) : new THREE.Vector3(0, -1, 0); };
+    const obs = { lat: ctx.obs.lat, lon: ctx.obs.lon, elevationM: 0 };
+    if (t - this.moonLitT > 60) { this.moonLitT = t; this.moonLit = enginePos('Moon', d, obs).phase; }
+    this.wx.update(this.sunAltNow, toLocal('Sun'), toLocal('Moon'), this.moonLit, ar ? 0.75 : 1);
+  }
+  private moonLit = 0.5; private moonLitT = -99; private cloudHour = -1;
+  /** One label per cloud layer, over where that layer is thickest (or overhead when it covers you). */
+  private labelClouds(f: Forecast, d: Date) {
+    const { i } = hourAt(f, d);
+    if (i === this.cloudHour) return;
+    this.cloudHour = i;
+    const tr = trend(f, d);
+    const reports = classify(f.hours[0][i]);
+    // also report a layer that is only thick some way off (the overhead point may be clear)
+    const layers = ['low', 'mid', 'high'] as const;
+    for (const L of layers) if (!reports.some((r) => r.layer === L)) {
+      let best = 0, k = 0; f.points.forEach((_, p) => { const v = f.hours[p][i][L]; if (v > best) { best = v; k = p; } });
+      if (best >= 25) { const r = classify({ ...f.hours[k][i] }).find((x) => x.layer === L); if (r) reports.push(r); }
+    }
+    const list = reports.map((r) => {
+      // thickest point of this layer among the rings, preferring the middle ring (it reads best in the sky)
+      let best = -1, at = 0;
+      f.points.forEach((p, k) => { if (p.km === 0) return; const v = f.hours[k][i][r.layer === 'low' ? 'low' : r.layer] * (p.km === 25 ? 1.15 : 1); if (v > best) { best = v; at = k; } });
+      const p = f.points[at], overhead = f.hours[0][i][r.layer] >= 50;
+      const alt = overhead ? 55 : Math.max(4, (Math.atan2(Math.max(r.baseKm, 0.3), p.km) * 180) / Math.PI);
+      const az = (p.bearing * Math.PI) / 180, a = (alt * Math.PI) / 180;
+      const dir = new THREE.Vector3(Math.sin(az) * Math.cos(a), Math.sin(a), -Math.cos(az) * Math.cos(a));
+      return { id: 'w:' + r.layer, text: `${r.type} · ${r.baseKm} km`, dir,
+        target: { kind: 'cloud' as const, report: r, clearsAt: tr.clearsAt, cloudsAt: tr.cloudsAt, coverNow: tr.now, forecastAt: f.fetched, source: f.source } };
+    });
+    this.annot.setClouds(list);
+  }
+  /** Uses a forecast for the clouds, their labels and the guide (also a test hook). */
+  useForecast(f: Forecast | null) {
+    this.wx.setForecast(f, this.now()); this.cloudHour = -1; this.wxT = -99;
+    window.dispatchEvent(new CustomEvent('farside:weather', { detail: f }));
+  }
+  /** Switches the forecast clouds on or off (Layers). */
+  toggleClouds() { this.wxOn = !this.wxOn; try { localStorage.setItem('fs-clouds', this.wxOn ? 'on' : 'off'); } catch { /* ignore */ } this.flash(this.wxOn ? 'Clouds from the forecast' : 'Clouds hidden'); return this.wxOn; }
   /** Switches 3D space on or off. */
   setSpace(on: boolean) { if (this.inSpace !== on) this.pressDock('space'); }
   private tickTurn() {
@@ -446,7 +505,7 @@ export class ParallaxSystem extends createSystem({}) {
       for (const b of this.sky.bodies) b.tag.visible = !labelled;
       // how faint the eye can see right now (twilight, night), from Farside's sky engine; refreshed every few seconds
       if (this.t - this.eyeT > 3) { this.eyeT = this.t; const dk = darkness(d, { lat: ctx.obs.lat, lon: ctx.obs.lon, elevationM: 0 }); this.eyeLimit = nakedEyeLimit(dk.state); this.sunAltNow = dk.sunAlt; }
-      this.annot.update(cam, this.skyM, labelled && !this.inspect, !this.groundOn, this.eyeLimit);
+      this.annot.update(cam, this.skyM, labelled && !this.inspect, !this.groundOn, this.eyeLimit, this.sky.local.matrixWorld);
     }
     const sunNow = this.sky.bodies.find((b) => b.name === 'Sun')?.state; if (sunNow) this.small.update(d, obs, sunNow.geo, time, this.sky.place);
     if (this.epoch.years !== 0) this.small.group.visible = false; // comets, like planets, are for tonight
@@ -1049,6 +1108,7 @@ export class ParallaxSystem extends createSystem({}) {
     this.glowFx.mat.uniforms.uTime.value = t; this.glowFx.mat.uniforms.uI.value = (ar ? 0.6 : 1) * (1 - this.unfold);
     this.sky.local.visible = this.unfold < 0.4; // in 3D space there is no horizon to stand on
     this.land.group.visible = !ar && this.groundOn && this.unfold < 0.3; this.land.update(this.sunAltNow, t);
+    this.tickWeather(t, ar);
     // with the countryside as the horizon, Parallax's horizon line would cut through the trees (its ticks stay)
     this.sky.setRing?.(!this.land.group.visible);
     // room dimmer (mixed reality and phone): deeper in 3D space, where you are meant to be out among the stars

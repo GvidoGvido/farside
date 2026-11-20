@@ -114,5 +114,9 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   try { const v = localStorage.getItem('px-room'); if (v != null) rd.value = v; } catch { /* ignore */ }
   rd.oninput = () => setRd(+rd.value); setTimeout(() => setRd(+rd.value), 500);
   $('preview').onclick = () => open(false);
-  document.querySelectorAll<HTMLButtonElement>('#tools button').forEach((b) => (b.onclick = () => (window as unknown as { __px: { pressDock(id: string): void } }).__px.pressDock(b.dataset.id!)));
+  document.querySelectorAll<HTMLButtonElement>('#tools button').forEach((b) => (b.onclick = () => {
+    const px = (window as unknown as { __px: { pressDock(id: string): void; toggleClouds(): boolean } }).__px;
+    if (b.dataset.id === 'clouds') { b.classList.toggle('on', px.toggleClouds()); return; } // Farside layers
+    px.pressDock(b.dataset.id!);
+  }));
 })().catch((e) => { console.error(e); fail(e?.message || String(e)); });

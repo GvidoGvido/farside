@@ -43,7 +43,9 @@ const ANSWER_SYSTEM =
   "For why and how questions, explain with the reference facts and well-established science, without new numbers. " +
   "If the question asks for something the facts don't cover, say plainly that you can't tell. " +
   "Give directions as compass points and altitude in degrees above the horizon. Times are local. " +
-  "When something is near something else, say how many degrees apart they are. Plain words, no markdown, no lists.";
+  "When something is near something else, say how many degrees apart they are. " +
+  "If the facts include the weather, take the clouds into account: say whether clouds will hide it and when the sky clears. " +
+  "Plain words, no markdown, no lists.";
 
 export type GuideOptions = { mode?: InferenceMode };
 
@@ -126,7 +128,7 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     async ask(
       question: string,
       observer: Observer,
-      opts: { now?: Date; tz?: string; on?: GuideEvents; signal?: AbortSignal } = {},
+      opts: { now?: Date; tz?: string; on?: GuideEvents; signal?: AbortSignal; context?: Record<string, unknown> } = {},
     ): Promise<Answer> {
       const { now = new Date(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone, on = {} } = opts;
       const t0 = performance.now();
@@ -145,6 +147,7 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
       on.understood?.(understood.value, understood.step);
       const facts: Facts = factsFor(understood.value, now, observer, tz);
       if (path === "single_pass") facts.whole_sky = skySnapshot(now, observer, tz);
+      if (opts.context) Object.assign(facts, opts.context);
       on.facts?.(facts);
       const answered = await run(
         async () => {

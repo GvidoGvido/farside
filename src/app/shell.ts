@@ -6,6 +6,7 @@ import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
 import { showCard } from "./inspect";
+import { classify, hourAt, totalCover, trend, type Forecast } from "../engine/weather";
 import type { AnnotationTarget } from "../universe/annotate.js";
 import type { Data } from "../universe/data.js";
 
@@ -25,6 +26,20 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const universe = () => (window as unknown as { __px?: Universe }).__px;
 const guide = createGuide(ai);
 let mode: "sky" | "space" | "ar" = "sky";
+let forecast: Forecast | null = null;
+addEventListener("farside:weather", (e) => { forecast = (e as CustomEvent<Forecast | null>).detail; });
+/** The weather the guide may use: clouds now, by layer, and the next hours (from the forecast, if there is one). */
+function weatherFacts(): Record<string, unknown> | undefined {
+  if (!forecast) return undefined;
+  const now = new Date(), { i } = hourAt(forecast, now), tr = trend(forecast, now);
+  return { weather: {
+    sky_cover_now_percent: totalCover(forecast.hours[0][i]),
+    clouds_now: classify(forecast.hours[0][i]).map((r) => ({ type: r.type, height_km: r.baseKm, cover_percent: Math.round(r.cover), may_bring: r.brings })),
+    clears_at: tr.clearsAt, clouds_over_at: tr.cloudsAt,
+    next_hours: tr.hours.slice(0, 10).map((h) => `${h.time} ${h.cover}%`).join(", "),
+    source: "Open-Meteo forecast",
+  } };
+}
 
 export function initShell(opts: ShellOptions) {
   const { obs } = opts;
@@ -180,6 +195,7 @@ async function ask(question: string, obs: Obs) {
   const t0 = performance.now();
   let tUnderstood = t0, tFacts = t0, target: SolarSystemBody | null = null, action: Action | null = null;
   await guide.ask(question, observer, {
+    context: weatherFacts(),
     on: {
       understood: (a, s) => {
         tUnderstood = performance.now();
@@ -212,7 +228,7 @@ async function ask(question: string, obs: Obs) {
         c.answer.textContent = a.text;
         c.set("answer", "done", "Answer", { text: `${SOURCE_LABEL[a.answered.source]} · ${fmtMs(performance.now() - tFacts)}`, cls: a.answered.source });
         c.sources.hidden = false;
-        c.sources.textContent = "Based on: " + (a.facts.sources as string[]).join(" · ");
+        c.sources.textContent = "Based on: " + (a.facts.sources as string[]).join(" · ") + (a.facts.weather ? " · Weather: Open-Meteo forecast" : "");
         if (target) {
           const t = target;
           c.actions.hidden = false;

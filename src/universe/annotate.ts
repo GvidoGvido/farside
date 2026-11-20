@@ -4,15 +4,17 @@
 import * as THREE from 'three';
 import type { Data } from './data.js';
 import type { Sky, Candidate } from './sky.js';
+import type { CloudReport } from '../engine/weather';
 
 export type DsoEntry = { id: string; cat: string; name: string; type: string; ra: number; dec: number; mag: number | null; size: number | null; minor: number | null; pa: number | null; con: string; messier: number | null };
 export type AnnotationTarget =
   | { kind: 'candidate'; cand: Candidate }
   | { kind: 'dso'; dso: DsoEntry }
-  | { kind: 'constellation'; id: string; name: string };
+  | { kind: 'constellation'; id: string; name: string }
+  | { kind: 'cloud'; report: CloudReport; clearsAt: string | null; cloudsAt: string | null; coverNow: number; forecastAt: string; source: string };
 
-type Kind = 'planet' | 'moon' | 'sun' | 'star' | 'con' | 'dso' | 'sat';
-type Item = { id: string; kind: Kind; text: string; dir: THREE.Vector3; prio: number; mag: number; target: AnnotationTarget; dynamic?: () => THREE.Vector3 | null };
+type Kind = 'planet' | 'moon' | 'sun' | 'star' | 'con' | 'dso' | 'sat' | 'cloud';
+type Item = { id: string; kind: Kind; text: string; dir: THREE.Vector3; prio: number; mag: number; target: AnnotationTarget; local?: boolean };
 
 const DEG = Math.PI / 180;
 /** IAU (Latin) constellation names, as on star charts and annotated astrophotos. The English name goes in the card. */
@@ -55,7 +57,9 @@ export class Annotator {
         if (mag > 7 || !/^[A-Z][a-z]/.test(c.name)) continue; // proper names only (Bayer-only stars get labels via their constellation)
         this.items.push({ id: 's:' + c.index, kind: 'star', text: c.name, dir: c.dir, prio: 600 - mag * 60, mag, target: { kind: 'candidate', cand: c } });
       } else if (c.kind === 'planet' || c.kind === 'moon' || c.kind === 'sun') {
-        this.items.push({ id: 'b:' + c.name, kind: c.kind === 'planet' ? 'planet' : c.kind, text: c.name, dir: c.dir, prio: c.kind === 'planet' ? 980 : 1000, mag: -5, target: { kind: 'candidate', cand: c } });
+        // Uranus and Neptune are not naked-eye objects: they get a label once you zoom in far enough to see them
+        const faint: Record<string, number> = { Uranus: 5.7, Neptune: 7.8, Pluto: 14 };
+        this.items.push({ id: 'b:' + c.name, kind: c.kind === 'planet' ? 'planet' : c.kind, text: c.name, dir: c.dir, prio: c.kind === 'planet' ? 980 : 1000, mag: faint[c.name] ?? -5, target: { kind: 'candidate', cand: c } });
       } else if (c.kind === 'satellite' && /^ISS|TIANGONG|CSS/i.test(c.sub || c.name)) {
         this.items.push({ id: 'sat:' + c.index, kind: 'sat', text: /^ISS/i.test(c.sub || '') ? 'ISS' : c.name, dir: c.dir, prio: 990, mag: -2, target: { kind: 'candidate', cand: c } });
       }
@@ -82,13 +86,21 @@ export class Annotator {
     this.items.sort((a, b) => b.prio - a.prio);
   }
 
+  /** Cloud labels (directions in the horizon frame), replaced whenever the forecast hour changes. */
+  setClouds(list: { id: string; text: string; dir: THREE.Vector3; target: AnnotationTarget }[]) {
+    this.items = this.items.filter((x) => x.kind !== 'cloud');
+    for (const c of list) this.items.push({ ...c, kind: 'cloud', prio: 700, mag: 0, local: true });
+    this.items.sort((a, b) => b.prio - a.prio);
+    for (const [id, n] of this.pool) if (id.startsWith('w:') && !list.some((c) => c.id === id)) { n.el.remove(); this.pool.delete(id); }
+  }
+
   private node(it: Item) {
     let n = this.pool.get(it.id);
     if (!n) {
       const el = document.createElement('div');
       el.className = 'a a-' + it.kind;
       el.dataset.aid = it.id;
-      el.textContent = it.kind === 'dso' ? `‹ ${it.text}` : it.text;
+      el.textContent = it.kind === 'dso' ? `‹ ${it.text}` : it.kind === 'cloud' ? `☁ ${it.text}` : it.text;
       this.el.appendChild(el);
       n = { el, w: el.offsetWidth || it.text.length * 7 + 14, h: el.offsetHeight || 16 };
       this.pool.set(it.id, n);
@@ -100,7 +112,7 @@ export class Annotator {
    * Places the labels for this frame. `skyM` takes sky (ICRF) directions to the scene; `fov` is the vertical field
    * of view in degrees; `show` is false in 3D space or deep time, where Parallax's own labels apply.
    */
-  update(cam: THREE.PerspectiveCamera, skyM: THREE.Matrix4, show: boolean, belowHorizon = false, eyeLimit = 5) {
+  update(cam: THREE.PerspectiveCamera, skyM: THREE.Matrix4, show: boolean, belowHorizon = false, eyeLimit = 5, localM?: THREE.Matrix4) {
     if (!this.enabled || !show) { this.el.style.display = 'none'; return; }
     this.el.style.display = '';
     if (this.items.length && this.items[0].prio < this.items[this.items.length - 1].prio) this.items.sort((a, b) => b.prio - a.prio);
@@ -123,11 +135,11 @@ export class Annotator {
     const camPos = cam.getWorldPosition(new THREE.Vector3());
     const shown = new Set<string>();
     for (const it of this.items) {
-      if (it.kind === 'star' && it.mag > starLimit) continue;
+      if ((it.kind === 'star' || it.kind === 'planet') && it.mag > starLimit) continue;
       if (it.kind === 'dso' && it.mag > dsoLimit) continue;
       if (it.kind === 'con' && !showCon) continue;
       if ((it.kind === 'planet' || it.kind === 'sat' || it.kind === 'moon' || it.kind === 'sun') && 'cand' in it.target && !it.target.cand.visible) continue;
-      const d = this.v.copy(it.dir).transformDirection(skyM);
+      const d = this.v.copy(it.dir).transformDirection(it.local ? (localM ?? skyM) : skyM);
       if (!belowHorizon && d.y < -0.005) continue;
       const p = d.clone().multiplyScalar(500).add(camPos).project(cam);
       if (p.z > 1 || p.x < -1.05 || p.x > 1.05 || p.y < -1.05 || p.y > 1.05) continue;
@@ -136,7 +148,7 @@ export class Annotator {
       // label sits to the right of the object (centred on constellations)
       const ox = it.kind === 'con' ? -n.w / 2 : 9, oy = -n.h / 2;
       const x0 = x + ox - 2, y0 = y + oy - 1, x1 = x0 + n.w + 4, y1 = y0 + n.h + 2;
-      const big = it.kind === 'planet' || it.kind === 'moon' || it.kind === 'sun';
+      const big = it.kind === 'planet' || it.kind === 'moon' || it.kind === 'sun' || it.kind === 'cloud';
       if (big ? this.blocked.some((r) => x0 < r.x1 && x1 > r.x0 && y0 < r.y1 && y1 > r.y0) : hit(x0, y0, x1, y1)) continue;
       placed.push({ x0, y0, x1, y1 });
       n.el.style.transform = `translate3d(${(x + ox).toFixed(1)}px, ${(y + oy).toFixed(1)}px, 0)`;

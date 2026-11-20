@@ -107,6 +107,22 @@ export function cardFor(t: AnnotationTarget, ctx: CardContext): Card | null {
       facts: { object: t.name, kind: "constellation", english_name: con?.name, brightest_stars: brightest, now: stats[0][1], highest_next: stats[1][1] } };
   }
 
+  if (t.kind === "cloud") {
+    const r = t.report;
+    const LAYER = { low: "Low cloud", mid: "Mid-level cloud", high: "High cloud" } as const;
+    const outlook = t.clearsAt ? `clearing around ${t.clearsAt}` : t.cloudsAt ? `clouding over around ${t.cloudsAt}` : t.coverNow >= 60 ? "staying cloudy" : "staying mostly clear";
+    const stats: [string, string][] = [
+      ["Height", r.baseKm > 0 ? `about ${r.baseKm} km` : "at the ground"],
+      ["Cover here", `${Math.round(r.cover)}%`],
+      ["Moving", `toward ${r.movingTo} at ${r.speedKmh} km/h`],
+      ["May bring", r.brings],
+      ["Your sky", `${t.coverNow}% covered now, ${outlook}`],
+      ["Forecast", `${t.source.split(" (")[0]} · ${new Date(t.forecastAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: tz })}`],
+    ];
+    return { kicker: `${LAYER[r.layer]} · forecast`, title: r.type, stats, askAbout: `Will the ${r.type.toLowerCase()} spoil tonight's stargazing?`,
+      facts: { object: r.type, kind: "cloud", height_km: r.baseKm, cover_percent: Math.round(r.cover), moving_toward: r.movingTo, speed_kmh: r.speedKmh, may_bring: r.brings, sky_cover_now_percent: t.coverNow, outlook } };
+  }
+
   if (t.kind === "candidate") {
     return { kicker: t.cand.kind === "satellite" ? "Satellite" : t.cand.kind, title: t.cand.name, subtitle: t.cand.sub, stats: [], centre: t.cand.name, askAbout: `Tell me about ${t.cand.name}`, facts: { object: t.cand.name, kind: t.cand.kind } };
   }

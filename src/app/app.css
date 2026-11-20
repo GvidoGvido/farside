@@ -145,3 +145,4 @@ body.preview #film { display: block; }
 body.ar #film::after { background: radial-gradient(ellipse at 50% 45%, transparent 65%, rgba(2, 3, 5, .35) 100%); }
 @keyframes grain { 0% { transform: translate(0, 0); } 20% { transform: translate(-3%, 2%); } 40% { transform: translate(2%, -3%); } 60% { transform: translate(-2%, -1%); } 80% { transform: translate(3%, 3%); } 100% { transform: translate(0, 0); } }
 @media (prefers-reduced-motion: reduce) { #film::before { animation: none; } }
+.a-cloud { font: 500 11px 'JetBrains Mono', monospace; color: #e9c47c; letter-spacing: .04em; padding: 2px 7px; border-radius: 99px; background: rgba(20, 16, 8, .45); border: 1px solid rgba(233, 196, 124, .35); }
