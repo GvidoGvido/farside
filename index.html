@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#05070c">
+  <title>Farside</title>
+  <meta name="description" content="Ask the real night sky. Answers from NASA-checked positions, on your device, even with no signal.">
+  <link rel="stylesheet" href="/src/ui/styles.css">
+</head>
+<body>
+  <canvas id="sky" aria-label="The night sky above you, right now"></canvas>
+  <div id="labels" aria-hidden="true"></div>
+  <header class="top">
+    <div class="brand">Farside</div>
+    <span class="pill time" id="where"><span class="dot"></span><span>Locating…</span></span>
+    <span class="pill" id="ai"><span class="dot"></span><span>Checking AI…</span></span>
+  </header>
+  <main class="dock">
+    <div id="cards" aria-live="polite"></div>
+    <div class="chips" id="chips"></div>
+    <form class="ask" id="ask">
+      <input id="q" placeholder="Ask about the sky…" autocomplete="off" aria-label="Ask about the sky">
+      <button id="go">Ask</button>
+    </form>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
