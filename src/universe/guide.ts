@@ -5,6 +5,7 @@ import { sfx } from './sfx.js';
 import { CONST, STAR } from './facts.js';
 import { historyEvent, yearLabel } from './data.js';
 import type { StarRaw } from './inspect.js';
+import { appLine } from './wording.js';
 
 let on = true, voice: SpeechSynthesisVoice | null = null;
 // pre-rendered neural narration (scripts/voice: Kokoro TTS) — played in preference to the browser's voice
@@ -30,6 +31,10 @@ export const narrator = {
   /** Play a recorded clip if we have one; otherwise fall back to the browser voice only when `fallback` is given. */
   play(id: string, fallback?: string) {
     if (!on) return;
+    // in the app, a line about hands in a headset is replaced by its phone version, or left out
+    const line = appLine(id, LINES, (i) => !!manifest[voiceId(i)]);
+    if (!line) return;
+    id = line;
     const file = manifest[voiceId(id)];
     this.stop();
     if (file) { const a = new Audio(`${import.meta.env.BASE_URL}voice/${file}`); a.volume = 0.95; sfx.route(a); current = a; sfx.duck(true); a.onended = () => { if (current === a) done(); }; a.onerror = () => { if (current === a) done(); }; a.play().catch(() => { if (current === a) done(); }); return; }

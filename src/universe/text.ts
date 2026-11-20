@@ -1,5 +1,6 @@
 // Canvas-rendered typography for labels and panels (crisp, cheap, works in XR).
 import * as THREE from 'three';
+import { appWording } from './wording.js';
 
 export const FONT = {
   mono: "'JetBrains Mono', ui-monospace, Menlo, monospace",
@@ -24,7 +25,7 @@ export function label(runs: Run[], height: number, opts: { align?: 'left' | 'cen
   const c = document.createElement('canvas'), g = c.getContext('2d')!;
   const set = (r: Run) => { g.font = `${r.font.replace('{s}', String(r.size * scale))}`; };
   let w = 0, h = pad * 2;
-  const lines = runs.map((r) => { const t = r.upper ? r.text.toUpperCase() : r.text; set(r); const m = g.measureText(t).width + (r.track || 0) * scale * t.length; w = Math.max(w, m); h += r.size * scale * 1.18 + (r.gap || 0) * scale; return t; });
+  const lines = runs.map((r) => { const t = r.upper ? appWording(r.text).toUpperCase() : appWording(r.text); set(r); const m = g.measureText(t).width + (r.track || 0) * scale * t.length; w = Math.max(w, m); h += r.size * scale * 1.18 + (r.gap || 0) * scale; return t; });
   c.width = Math.ceil(w + pad * 2); c.height = Math.ceil(h);
   if (opts.backdrop) {
     // dark, feathered glass behind the text: readable over any sky, no hard edge
@@ -71,6 +72,7 @@ export function panel(wPx: number, hPx: number, wWorld: number, draw: (g: Canvas
 }
 /** Word-wrap helper: draws text inside width, returns the y after the last line. */
 export function wrap(g: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lh: number) {
+  text = appWording(text);
   const words = text.split(' '); let line = '';
   for (const w of words) {
     const t = line ? line + ' ' + w : w;
@@ -80,6 +82,7 @@ export function wrap(g: CanvasRenderingContext2D, text: string, x: number, y: nu
   return y;
 }
 export function tracked(g: CanvasRenderingContext2D, text: string, x: number, y: number, track: number) {
+  text = appWording(text);
   for (const ch of text) { g.fillText(ch, x, y); x += g.measureText(ch).width + track; }
   return x;
 }

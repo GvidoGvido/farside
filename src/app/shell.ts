@@ -1,0 +1,223 @@
+// Farside's app shell over the universe: Sky · 3D space · AR, the layers sheet, the AI status, and the ask bar with an
+// answer card that shows the real stages (understood → computed → answered) and moves the universe to the answer.
+import { ai } from "../firebase";
+import { createGuide, type Source } from "../ai/guide";
+import type { Facts } from "../engine/facts";
+import type { Action } from "../ai/action";
+import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
+
+/** What the shell needs from Parallax's system (see the Farside app API in src/universe/app.ts). */
+type Universe = {
+  inSpace: boolean;
+  turnTo(name: string, dur?: number): boolean;
+  openName(name: string): boolean;
+  setSpace(on: boolean): void;
+  pressDock(id: string): void;
+  screenMode(): void;
+};
+type Obs = { lat: number; lon: number; label: string };
+export type ShellOptions = { obs: Obs; phone: boolean; startAR: () => Promise<boolean> };
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const universe = () => (window as unknown as { __px?: Universe }).__px;
+const guide = createGuide(ai);
+let mode: "sky" | "space" | "ar" = "sky";
+
+export function initShell(opts: ShellOptions) {
+  const { obs } = opts;
+  if (!opts.phone) $("appbar").querySelector<HTMLButtonElement>('[data-mode="ar"]')!.hidden = true;
+  if (!document.body.classList.contains("ar")) { const go = () => { const u = universe(); if (u) u.screenMode(); else setTimeout(go, 200); }; go(); }
+
+  // ---------------------------------------------------------------- modes
+  const setMode = async (m: typeof mode) => {
+    if (m === "ar") {
+      if (!(await opts.startAR())) return;
+      document.body.classList.add("ar");
+    }
+    universe()?.setSpace(m === "space");
+    mode = m;
+    $("appbar").querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === m)));
+  };
+  $("appbar").querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode as typeof mode)));
+  // keep the switch honest when 3D space is opened or closed some other way (keyboard, flying)
+  setInterval(() => {
+    const u = universe(); if (!u || mode === "ar") return;
+    const m = u.inSpace ? "space" : "sky";
+    if (m !== mode) { mode = m; $("appbar").querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === m))); }
+  }, 500);
+
+  // ---------------------------------------------------------------- layers sheet
+  const sheet = $("tools"), lb = $("layers-btn");
+  const showSheet = (on: boolean) => { sheet.hidden = !on; lb.setAttribute("aria-expanded", String(on)); };
+  lb.onclick = () => showSheet(sheet.hidden);
+  addEventListener("keydown", (e) => { if (e.key === "Escape") showSheet(false); });
+  sheet.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => { if (b.dataset.id === "help" || b.dataset.id === "align") showSheet(false); }));
+
+  // ---------------------------------------------------------------- AI status
+  const LANG = [{ type: "text", languages: ["en"] }];
+  const LM = (self as unknown as { LanguageModel?: { availability(o: unknown): Promise<string> } }).LanguageModel;
+  const showAi = async () => {
+    const pill = $("ai");
+    const a = LM ? await LM.availability({ expectedInputs: LANG, expectedOutputs: LANG }).catch(() => "unavailable") : "unavailable";
+    if (a === "available") {
+      pill.className = "pill device";
+      pill.innerHTML = `<span class="dot"></span><span>On-device AI · works offline</span>`;
+    } else if (a === "downloadable" || a === "downloading") {
+      pill.className = "pill";
+      pill.innerHTML = `<span class="dot"></span><span>Cloud AI ·</span><button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button>`;
+      $("dl").onclick = () => {
+        $("dl").textContent = "getting on-device AI…";
+        guide.prepare((f) => { const b = document.getElementById("dl"); if (b) b.textContent = `on-device AI ${Math.round(f * 100)}%`; }).then(showAi, showAi);
+      };
+    } else {
+      pill.className = "pill cloud";
+      pill.innerHTML = `<span class="dot"></span><span>${navigator.onLine ? "Cloud AI" : "Offline · sky only"}</span>`;
+    }
+  };
+  showAi();
+  addEventListener("online", showAi);
+  addEventListener("offline", showAi);
+
+  // ---------------------------------------------------------------- ask
+  $("ask").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = $<HTMLInputElement>("q");
+    ask(q.value, obs);
+    q.value = "";
+  });
+  for (const q of ["What can I see tonight?", "Where is Saturn?", "What's the bright one near the Moon?", "Take me to Jupiter"]) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = q;
+    b.onclick = () => ask(q, obs);
+    $("chips").append(b);
+  }
+  (window as unknown as { __ask: (q: string) => Promise<void> }).__ask = (q) => ask(q, obs);
+}
+
+// ---------------------------------------------------------------- answer card
+const SOURCE_LABEL: Record<Source | "engine", string> = { on_device: "On-device", in_cloud: "Cloud", rules: "Instant", engine: "Sky engine" };
+const fmtMs = (ms: number) => (ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
+
+function card(question: string) {
+  const el = document.createElement("section");
+  el.className = "card";
+  el.innerHTML = `
+    <button class="x" aria-label="Close">×</button>
+    <div class="q"></div>
+    <div class="steps">
+      <div class="step active" data-s="understand"><span class="ind"></span><span class="what">Understanding the question</span><span class="tag"></span></div>
+      <div class="step" data-s="compute"><span class="ind"></span><span class="what">Computing positions</span><span class="tag"></span></div>
+      <div class="step" data-s="answer"><span class="ind"></span><span class="what">Writing the answer</span><span class="tag"></span></div>
+    </div>
+    <div class="answer"><span class="caret"></span></div>
+    <div class="turn" hidden></div>
+    <div class="actions" hidden></div>
+    <div class="sources" hidden></div>`;
+  el.querySelector(".q")!.textContent = question;
+  el.querySelector<HTMLButtonElement>(".x")!.onclick = () => { el.remove(); document.body.classList.remove("asking"); };
+  const step = (s: string) => el.querySelector<HTMLElement>(`[data-s="${s}"]`)!;
+  const set = (s: string, state: "active" | "done", what?: string, tag?: { text: string; cls: string }) => {
+    const n = step(s);
+    n.className = "step " + state;
+    if (what) n.querySelector(".what")!.textContent = what;
+    if (tag) { const t = n.querySelector(".tag")!; t.textContent = tag.text; t.className = "tag " + tag.cls; }
+  };
+  return {
+    el, set,
+    answer: el.querySelector<HTMLElement>(".answer")!,
+    turn: el.querySelector<HTMLElement>(".turn")!,
+    actions: el.querySelector<HTMLElement>(".actions")!,
+    sources: el.querySelector<HTMLElement>(".sources")!,
+  };
+}
+
+function describeAction(a: Action): string {
+  const t = a.target !== "none" ? a.target : null;
+  switch (a.intent) {
+    case "where": return t ? `Looking for ${t}` : "Looking for it";
+    case "identify": return a.near !== "none" ? `Looking near the ${a.near}` : a.direction !== "none" ? `Looking ${a.direction === "overhead" ? "overhead" : "toward " + a.direction}` : "Identifying what you see";
+    case "rise_set": return t ? `Rise and set times for ${t}` : "Rise and set times";
+    case "tonight": return "What's worth seeing";
+    case "brightest": return "Finding the brightest";
+    case "travel": return t ? `Trip to ${t}` : "Planning a trip";
+    case "explain": return t ? `About ${t}` : "Understanding the question";
+    default: return "Understood";
+  }
+}
+
+/** Which body the facts point at, so the universe can turn there while the answer is still being written. */
+function focusTarget(f: Facts): SolarSystemBody | null {
+  const name = (f.body as { name?: string } | undefined)?.name ?? (typeof f.body === "string" ? f.body : undefined)
+    ?? (f.candidates as { name: string }[] | undefined)?.[0]?.name ?? (f.visible_now as { name: string }[] | undefined)?.[0]?.name;
+  return name && (SOLAR_SYSTEM as readonly string[]).includes(name) ? (name as SolarSystemBody) : null;
+}
+
+let busy = false;
+async function ask(question: string, obs: Obs) {
+  question = question.trim();
+  if (!question || busy) return;
+  busy = true;
+  $<HTMLButtonElement>("go").disabled = true;
+  document.body.classList.add("asking");
+  const c = card(question);
+  $("cards").replaceChildren(c.el);
+  const observer = { lat: obs.lat, lon: obs.lon, elevationM: 0 };
+  const t0 = performance.now();
+  let tUnderstood = t0, tFacts = t0, target: SolarSystemBody | null = null, action: Action | null = null;
+  await guide.ask(question, observer, {
+    on: {
+      understood: (a, s) => {
+        tUnderstood = performance.now();
+        action = a;
+        c.set("understand", "done", describeAction(a), { text: `${SOURCE_LABEL[s.source]} · ${fmtMs(s.ms)}`, cls: s.source });
+        c.set("compute", "active");
+      },
+      facts: (f) => {
+        tFacts = performance.now();
+        target = focusTarget(f);
+        const u = universe();
+        if (target) {
+          const p = position(target, new Date(), observer);
+          const where = p.altApparent > 0 ? `${p.altApparent.toFixed(1)}° above ${compass(p.az)} · mag ${p.mag.toFixed(1)}` : `below the horizon (${compass(p.az)})`;
+          c.set("compute", "done", `${target} · ${where}`, { text: `${SOURCE_LABEL.engine} · ${fmtMs(tFacts - tUnderstood)}`, cls: "engine" });
+          if (action?.intent === "travel") u?.setSpace(true);
+          // on screen the universe turns there; in AR the phone is the camera, so say which way to turn
+          if (mode === "ar") { c.turn.hidden = false; c.turn.textContent = p.altApparent > 0 ? `↗ Turn toward ${compass(p.az)}, ${Math.round(p.altApparent)}° up` : `${target} is below the horizon`; }
+          else u?.turnTo(target);
+        } else c.set("compute", "done", f.sky ? `Sky: ${f.sky}` : "Computed", { text: `${SOURCE_LABEL.engine} · ${fmtMs(tFacts - tUnderstood)}`, cls: "engine" });
+        c.set("answer", "active");
+      },
+      text: (soFar) => {
+        c.answer.textContent = soFar;
+        const caret = document.createElement("span");
+        caret.className = "caret";
+        c.answer.append(caret);
+      },
+      done: (a) => {
+        c.answer.textContent = a.text;
+        c.set("answer", "done", "Answer", { text: `${SOURCE_LABEL[a.answered.source]} · ${fmtMs(performance.now() - tFacts)}`, cls: a.answered.source });
+        c.sources.hidden = false;
+        c.sources.textContent = "Based on: " + (a.facts.sources as string[]).join(" · ");
+        if (target) {
+          const t = target;
+          c.actions.hidden = false;
+          c.actions.replaceChildren(
+            btn(`Open ${t}`, () => universe()?.openName(t)),
+            btn(mode === "space" ? "Back to the sky" : "See it in 3D space", () => { const u = universe(); if (!u) return; u.setSpace(!u.inSpace); setTimeout(() => u.turnTo(t), 400); }),
+          );
+        }
+      },
+    },
+  });
+  busy = false;
+  $<HTMLButtonElement>("go").disabled = false;
+}
+
+function btn(text: string, onclick: () => void) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = text;
+  b.onclick = onclick;
+  return b;
+}

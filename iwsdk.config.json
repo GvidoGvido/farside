@@ -11,7 +11,7 @@
   "world": {
     "xr": {
       "mode": "ar",
-      "offer": "always",
+      "offer": "none",
       "features": {
         "handTracking": true,
         "layers": true
@@ -48,8 +48,10 @@
     "emulator": {
       "device": "metaQuest3",
       "environment": "living_room",
-      "activation": "always",
-      "injectOnBuild": true,
+      "activation": {
+        "source": "^farside-no-emulator\\.invalid$"
+      },
+      "injectOnBuild": false,
       "userAgentException": {
         "source": "OculusBrowser|Quest|Android|iPhone|iPad|Mobile"
       }

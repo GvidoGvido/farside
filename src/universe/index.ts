@@ -7,6 +7,8 @@ import { ParallaxSystem, setContext } from './app.js';
 import { sfx } from './sfx.js';
 import type { Observer } from './astro.js';
 import { isPhone, startPhoneAR } from './phone.js';
+import { initShell } from '../app/shell.js';
+import { setInputMode } from './wording.js';
 
 // Timezone → approximate observer, used when GPS is declined or unavailable.
 const TZ: Record<string, [number, number, string]> = {
@@ -78,19 +80,30 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
 
   meta.innerHTML = `observer <b id="obs">${obs.label}</b><br><b>${data.meta.count.toLocaleString('en-US')}</b> stars · <b>${data.exo.planets.toLocaleString('en-US')}</b> exoplanets · <b>${data.tle.sats.length}</b> satellites · ephemeris ${data.eph.fetched.slice(0, 10)}<br>HYG v4.1 · NASA Exoplanet Archive · JPL Horizons · CelesTrak · CMB map ESA/Planck Collaboration`;
   const enter = $('enter') as HTMLButtonElement;
-  enter.disabled = false; enter.textContent = 'Enter the sky';
+  enter.disabled = false;
   ($('preview') as HTMLButtonElement).disabled = false;
-  // phones: camera + gyroscope overlay (WebXR phone AR can't do the hand tracking this app is built around)
+  // Farside is an app: on a laptop the sky opens on screen; on a phone it opens over the camera (AR), or on screen.
   const phone = isPhone();
-  if (phone) { enter.textContent = 'Point at the sky'; ($('preview') as HTMLButtonElement).style.display = 'none'; }
-  enter.onclick = async () => {
-    sfx.unlock();
-    if (!phone) return world.launchXR();
+  setInputMode(phone ? 'touch' : 'mouse');
+  let arOn = false;
+  const startAR = async () => {
+    if (arOn) return true;
     const res = await startPhoneAR(world.camera, (absolute) => (window as unknown as { __px: { phoneMode(a: boolean): void } }).__px.phoneMode(absolute));
-    if (!res.ok) { meta.innerHTML = `<span style="color:#ff6a4d">${res.why}</span>`; return; }
+    if (!res.ok) { meta.innerHTML = `<span style="color:#ff6a4d">${res.why}</span>`; return false; }
     world.scene.background = null; world.renderer.setClearColor(0x000000, 0); setRd(+rd.value);
-    document.body.classList.add('preview');
+    arOn = true; return true;
   };
+  let shellReady = false;
+  const open = async (ar: boolean) => {
+    sfx.unlock();
+    if (ar && !(await startAR())) return;
+    document.body.classList.add('preview');
+    if (ar) document.body.classList.add('ar');
+    if (!shellReady) { shellReady = true; initShell({ obs, phone, startAR }); }
+  };
+  enter.textContent = phone ? 'Point at the sky' : 'Open the sky';
+  ($('preview') as HTMLButtonElement).style.display = phone ? '' : 'none';
+  enter.onclick = () => open(phone);
   // phone: how strongly the sky is laid over the camera image (remembered)
   const ov = $('overlay') as HTMLInputElement, canvasEl = world.renderer.domElement;
   const setOv = (v: number) => { canvasEl.style.opacity = String(v / 100); try { localStorage.setItem('px-overlay', String(v)); } catch { /* private mode */ } };
@@ -100,6 +113,6 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   const setRd = (v: number) => { const px = (window as unknown as { __px?: { roomDim: number } }).__px; if (px) px.roomDim = v / 100; const cam = document.getElementById('phone-cam'); if (cam) cam.style.filter = `brightness(${(1 - v / 100).toFixed(2)})`; try { localStorage.setItem('px-room', String(v)); } catch { /* ignore */ } };
   try { const v = localStorage.getItem('px-room'); if (v != null) rd.value = v; } catch { /* ignore */ }
   rd.oninput = () => setRd(+rd.value); setTimeout(() => setRd(+rd.value), 500);
-  $('preview').onclick = () => { sfx.unlock(); document.body.classList.add('preview'); };
+  $('preview').onclick = () => open(false);
   document.querySelectorAll<HTMLButtonElement>('#tools button').forEach((b) => (b.onclick = () => (window as unknown as { __px: { pressDock(id: string): void } }).__px.pressDock(b.dataset.id!)));
 })().catch((e) => { console.error(e); fail(e?.message || String(e)); });

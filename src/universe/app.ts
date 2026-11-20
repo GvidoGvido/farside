@@ -188,7 +188,50 @@ export class ParallaxSystem extends createSystem({}) {
   lookAtName(name: string) {
     const c = this.sky.cands.find((x) => x.name === name); if (!c) return false;
     const dir = c.dir.clone().transformDirection(this.skyM);
-    const cam = ctx.world.camera; cam.rotation.set(Math.asin(dir.y), Math.atan2(-dir.x, -dir.z), 0, 'YXZ'); return true;
+    const cam = ctx.world.camera; cam.rotation.set(Math.asin(dir.y), Math.atan2(-dir.x, -dir.z), 0, 'YXZ'); this.setView?.(cam.rotation.y, cam.rotation.x); return true;
+  }
+
+  // ---------------------------------------------------------------- Farside app API (used by src/app/shell.ts)
+  /** Set by bindDesktop: the on-screen view (yaw, pitch in radians) the mouse and touch controls drive. */
+  private setView?: (yaw: number, pitch: number) => void;
+  private getView?: () => { yaw: number; pitch: number };
+  private turn: { from: { yaw: number; pitch: number }; to: { yaw: number; pitch: number }; t0: number; dur: number } | null = null;
+  /** True while 3D space is open (or opening). */
+  get inSpace() { return this.unfoldTo === 1; }
+  /** The direction a named object is in right now, in the scene (null if unknown). */
+  dirOf(name: string): THREE.Vector3 | null {
+    const c = this.sky.cands.find((x) => x.name === name); if (!c) return null;
+    return c.dir.clone().transformDirection(this.skyM);
+  }
+  /** Turns the on-screen view smoothly to a named object, leaving it a little above centre (clear of the answer card). */
+  turnTo(name: string, dur = 1.4) {
+    const dir = this.dirOf(name); if (!dir || !this.getView || this.phone) return false;
+    const from = this.getView();
+    const pitch = THREE.MathUtils.clamp(Math.asin(dir.y) - 0.12, -1.3, 1.45);
+    let yaw = Math.atan2(-dir.x, -dir.z);
+    yaw = from.yaw + ((((yaw - from.yaw) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
+    this.turn = { from, to: { yaw, pitch }, t0: this.t, dur };
+    return true;
+  }
+  /** Opens the details of a named object (as if it had been clicked when locked on). */
+  openName(name: string) {
+    if (!this.lookAtName(name)) return false;
+    this.clickQueued = true; return true;
+  }
+  /** On a screen there is no real sky to line up with: start exploring straight away (AR still aligns). */
+  screenMode() {
+    if (this.phone) return;
+    this.aligned = true; this.phase = 'explore'; this.say('');
+    if (!this.welcomed) { this.welcomed = true; narrator.play('line:welcome'); }
+    this.startTutorial();
+  }
+  /** Switches 3D space on or off. */
+  setSpace(on: boolean) { if (this.inSpace !== on) this.pressDock('space'); }
+  private tickTurn() {
+    const tw = this.turn; if (!tw || !this.setView) return;
+    const k = Math.min(1, (this.t - tw.t0) / tw.dur), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+    this.setView(tw.from.yaw + (tw.to.yaw - tw.from.yaw) * e, tw.from.pitch + (tw.to.pitch - tw.from.pitch) * e);
+    if (k >= 1) this.turn = null;
   }
   skip() { this.skipAlign(); }
   phone = false;
@@ -337,6 +380,7 @@ export class ParallaxSystem extends createSystem({}) {
 
   // ------------------------------------------------------------ frame
   update(delta: number, time: number) {
+    this.tickTurn();
     const { world, obs } = ctx;
     this.t = time;
     if ((this.blendCheck = (this.blendCheck + 1) % 30) === 0) {
@@ -1562,6 +1606,8 @@ export class ParallaxSystem extends createSystem({}) {
     const cam = ctx.world.camera;
     const apply = () => { if (ctx.world.session || this.phone) return; cam.rotation.set(pitch, yaw, 0, 'YXZ'); };
     apply();
+    this.setView = (y, p) => { yaw = y; pitch = p; apply(); };
+    this.getView = () => ({ yaw, pitch });
     // phone: two fingers = match the overlay's zoom to the camera image; one finger sideways = nudge north
     const touches = new Map<number, { x: number; y: number }>(); let spread = 0, multi = false, nx = 0, dialDrag = false;
     const gap = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
@@ -1569,7 +1615,7 @@ export class ParallaxSystem extends createSystem({}) {
       if (e.pointerType === 'touch') { touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (touches.size === 2) { spread = gap(); multi = true; } }
       if (touches.size > 1) return;
       multi = false; nx = e.clientX;
-      this.mouseDown = true; down = { x: e.clientX, y: e.clientY, yaw, pitch, t: performance.now() }; el.setPointerCapture(e.pointerId);
+      this.mouseDown = true; this.turn = null; down = { x: e.clientX, y: e.clientY, yaw, pitch, t: performance.now() }; el.setPointerCapture(e.pointerId);
       // browser preview: press on the deep-time dial to grab it (the marker jumps to the cursor and follows it)
       if (!this.phone && this.epoch.on) { const u = this.epoch.uAt(e.clientX, e.clientY, cam, innerWidth, innerHeight, true); if (u != null) { dialDrag = true; this.epoch.grabbed = true; this.epoch.setU(u); el.style.cursor = 'grabbing'; } }
     });
