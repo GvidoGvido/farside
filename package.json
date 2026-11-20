@@ -12,16 +12,26 @@
     "fixtures": "node tools/fetch-jpl-fixtures.mjs"
   },
   "dependencies": {
+    "@iwsdk/core": "1.0.1",
+    "@pmndrs/uikit": "1.0.76",
+    "@pmndrs/uikit-horizon": "1.0.76",
+    "@pmndrs/uikit-lucide": "1.0.76",
     "astronomy-engine": "2.1.19",
     "firebase": "13.2.0",
-    "three": "0.181.0"
+    "satellite.js": "6.0.2",
+    "three": "npm:super-three@0.181.0"
   },
   "devDependencies": {
+    "@iwsdk/cli": "1.0.1",
+    "@iwsdk/reference": "1.0.1",
+    "@iwsdk/vite-plugin-dev": "1.0.1",
+    "@meta-quest/metavr": "1.8.1",
     "@types/three": "0.181.0",
     "firebase-tools": "14.24.0",
     "playwright": "1.64.0",
+    "tsx": "4.23.15",
     "typescript": "5.9.3",
-    "vite": "7.1.4",
+    "vite": "7.3.7",
     "vitest": "3.2.4"
   }
 }

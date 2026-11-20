@@ -1,0 +1,58 @@
+{
+  "$schema": "./node_modules/@iwsdk/core/dist/schemas/iwsdk-project.v1.schema.json",
+  "version": "iwsdk.project.v1",
+  "scene": "./public/scenes/main.iwsdk.scene.json",
+  "assets": {
+    "module": "./src/universe/assets"
+  },
+  "components": {
+    "module": "./src/universe/components"
+  },
+  "world": {
+    "xr": {
+      "mode": "ar",
+      "offer": "always",
+      "features": {
+        "handTracking": true,
+        "layers": true
+      }
+    },
+    "input": {
+      "canvasPointerEvents": true
+    },
+    "render": {
+      "near": 0.02,
+      "far": 10000,
+      "camera": {
+        "position": [
+          0,
+          1.2,
+          0
+        ],
+        "lookAt": [
+          0,
+          1.4,
+          -3
+        ]
+      }
+    },
+    "features": {
+      "locomotion": false,
+      "grabbing": false,
+      "physics": false,
+      "sceneUnderstanding": false,
+      "environmentRaycast": false
+    }
+  },
+  "dev": {
+    "emulator": {
+      "device": "metaQuest3",
+      "environment": "living_room",
+      "activation": "always",
+      "injectOnBuild": true,
+      "userAgentException": {
+        "source": "OculusBrowser|Quest|Android|iPhone|iPad|Mobile"
+      }
+    }
+  }
+}

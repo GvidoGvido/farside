@@ -1,0 +1,105 @@
+import { World } from '@iwsdk/core';
+import projectOptions from 'virtual:iwsdk-project';
+import * as THREE from 'three';
+import { loadData } from './data.js';
+import { fontsReady } from './text.js';
+import { ParallaxSystem, setContext } from './app.js';
+import { sfx } from './sfx.js';
+import type { Observer } from './astro.js';
+import { isPhone, startPhoneAR } from './phone.js';
+
+// Timezone → approximate observer, used when GPS is declined or unavailable.
+const TZ: Record<string, [number, number, string]> = {
+  'Europe/Berlin': [52.52, 13.4, 'Berlin'], 'Europe/Riga': [56.95, 24.11, 'Riga'], 'Europe/London': [51.5, -0.12, 'London'], 'Europe/Paris': [48.86, 2.35, 'Paris'], 'Europe/Madrid': [40.42, -3.7, 'Madrid'], 'Europe/Rome': [41.9, 12.5, 'Rome'], 'Europe/Amsterdam': [52.37, 4.9, 'Amsterdam'], 'Europe/Stockholm': [59.33, 18.07, 'Stockholm'], 'Europe/Warsaw': [52.23, 21.01, 'Warsaw'], 'Europe/Vilnius': [54.69, 25.28, 'Vilnius'], 'Europe/Tallinn': [59.44, 24.75, 'Tallinn'], 'Europe/Helsinki': [60.17, 24.94, 'Helsinki'], 'Europe/Kyiv': [50.45, 30.52, 'Kyiv'], 'Europe/Istanbul': [41.01, 28.98, 'Istanbul'], 'Europe/Zurich': [47.37, 8.54, 'Zürich'], 'Europe/Vienna': [48.21, 16.37, 'Vienna'], 'Europe/Dublin': [53.35, -6.26, 'Dublin'], 'Europe/Lisbon': [38.72, -9.14, 'Lisbon'],
+  'America/New_York': [40.71, -74.0, 'New York'], 'America/Chicago': [41.88, -87.63, 'Chicago'], 'America/Denver': [39.74, -104.99, 'Denver'], 'America/Los_Angeles': [34.05, -118.24, 'Los Angeles'], 'America/Phoenix': [33.45, -112.07, 'Phoenix'], 'America/Toronto': [43.65, -79.38, 'Toronto'], 'America/Vancouver': [49.28, -123.12, 'Vancouver'], 'America/Mexico_City': [19.43, -99.13, 'Mexico City'], 'America/Sao_Paulo': [-23.55, -46.63, 'São Paulo'], 'America/Argentina/Buenos_Aires': [-34.6, -58.38, 'Buenos Aires'], 'America/Santiago': [-33.45, -70.67, 'Santiago'],
+  'Asia/Tokyo': [35.68, 139.69, 'Tokyo'], 'Asia/Seoul': [37.57, 126.98, 'Seoul'], 'Asia/Shanghai': [31.23, 121.47, 'Shanghai'], 'Asia/Singapore': [1.35, 103.82, 'Singapore'], 'Asia/Kolkata': [28.61, 77.21, 'Delhi'], 'Asia/Dubai': [25.2, 55.27, 'Dubai'], 'Asia/Jerusalem': [31.77, 35.21, 'Jerusalem'], 'Asia/Bangkok': [13.76, 100.5, 'Bangkok'],
+  'Australia/Sydney': [-33.87, 151.21, 'Sydney'], 'Australia/Melbourne': [-37.81, 144.96, 'Melbourne'], 'Pacific/Auckland': [-36.85, 174.76, 'Auckland'], 'Africa/Johannesburg': [-26.2, 28.05, 'Johannesburg'], 'Africa/Cairo': [30.04, 31.24, 'Cairo'], 'Africa/Lagos': [6.52, 3.38, 'Lagos'],
+};
+function guessObserver(): Observer {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const hit = TZ[tz];
+  if (hit) return { lat: hit[0], lon: hit[1], label: `${hit[2]} (from your timezone)`, source: 'timezone' };
+  const off = -new Date().getTimezoneOffset() / 60;
+  return { lat: 45, lon: off * 15, label: `${off >= 0 ? 'UTC+' : 'UTC'}${off} longitude band`, source: 'default' };
+}
+function gps(): Promise<Observer | null> {
+  return new Promise((res) => {
+    if (!navigator.geolocation) return res(null);
+    const t = setTimeout(() => res(null), 6000);
+    navigator.geolocation.getCurrentPosition(
+      (p) => { clearTimeout(t); res({ lat: p.coords.latitude, lon: p.coords.longitude, label: `${p.coords.latitude.toFixed(2)}°, ${p.coords.longitude.toFixed(2)}° (GPS)`, source: 'gps' }); },
+      () => { clearTimeout(t); res(null); }, { maximumAge: 3600e3, timeout: 6000 });
+  });
+}
+
+const $ = (id: string) => document.getElementById(id)!;
+const container = $('scene-container') as HTMLDivElement;
+const meta = $('meta');
+// surface any failure on the landing screen instead of freezing on "locating…"
+const fail = (m: string) => { meta.innerHTML = `<span style="color:#ff6a4d">Could not start: ${m}</span><br>Try a hard refresh (Cmd+Shift+R).`; };
+// only our own scripts count: browser extensions also throw into this page, and those are not our failures
+const ours = (file?: string) => !file || file.startsWith(location.origin);
+// a stale page after an update asks for code files that no longer exist: reload once to pick up the new version
+const staleBuild = (m: string) => /dynamically imported module|Importing a module script failed|error loading dynamically/i.test(m);
+const reloadOnce = () => { try { if (sessionStorage.getItem('px-reloaded')) return false; sessionStorage.setItem('px-reloaded', '1'); } catch { return false; } location.reload(); return true; };
+setTimeout(() => { try { sessionStorage.removeItem('px-reloaded'); } catch { /* ignore */ } }, 15000);
+window.addEventListener('vite:preloadError', (e) => { e.preventDefault(); reloadOnce(); });
+window.addEventListener('error', (e) => { if (staleBuild(e.message || '') && reloadOnce()) return; if (ours(e.filename)) fail(`${e.message} (${(e.filename || '').replace(location.origin, '')}:${e.lineno})`); else console.warn('ignored external error', e.message, e.filename); });
+window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRejectionEvent).reason; const st = String(r?.stack || ''); if (/chrome-extension:|moz-extension:|safari-web-extension:/.test(st)) return; if (staleBuild(String(r?.message || '')) && reloadOnce()) return; fail(String(r?.message || r)); });
+($('preview') as HTMLButtonElement).disabled = true;
+
+// the music starts on the start screen: browsers only allow sound after your first touch, click or key press
+{ const go = () => { sfx.unlock(); const h = document.getElementById('soundhint'); if (h) { h.style.opacity = '0'; setTimeout(() => h.remove(), 1300); } for (const e of ['pointerdown', 'keydown', 'touchstart']) removeEventListener(e, go, true); };
+  for (const e of ['pointerdown', 'keydown', 'touchstart']) addEventListener(e, go, true);
+  (window as unknown as { __sfx: unknown }).__sfx = sfx; } // test hook
+
+(async () => {
+  // start immediately from the timezone; upgrade to GPS in the background if the user allows it
+  const obs: Observer = guessObserver();
+  meta.innerHTML = `observer <b>${obs.label}</b> · loading…`;
+  gps().then((g) => { if (g) { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
+  const tl = new THREE.TextureLoader();
+  const T = (f: string) => new Promise<THREE.Texture>((res) => tl.load(`${import.meta.env.BASE_URL}tex/${f}`, (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; res(t); }, undefined, () => res(new THREE.Texture())));
+  const [data, , tex] = await Promise.all([
+    loadData((l) => { meta.innerHTML = `observer <b>${obs.label}</b><br>loading ${l}…`; }),
+    fontsReady(),
+    Promise.all(['moon', 'sun', 'mercury', 'venus_atmosphere', 'mars', 'jupiter', 'saturn', 'saturn_ring_alpha', 'uranus', 'neptune', 'earth_daymap'].map((n) => T(`2k_${n}.${n === 'saturn_ring_alpha' ? 'png' : 'jpg'}`)).concat([T('milkyway.jpg')]))
+      .then(([moon, sun, mercury, venus, mars, jupiter, saturn, saturn_ring, uranus, neptune, earth, milkyway]) => ({ moon, sun, mercury, venus, mars, jupiter, saturn, saturn_ring, uranus, neptune, earth, milkyway })),
+  ]);
+  for (const id of ['M31', 'M42', 'M45', 'M44', 'M13', 'M8', 'M57', 'M1', 'M51', 'M81', 'NGC869', 'NGC3372']) (tex as Record<string, THREE.Texture>)['dso:' + id] = await new Promise<THREE.Texture>((res) => tl.load(`${import.meta.env.BASE_URL}dso/${id}.jpg`, (t) => { t.colorSpace = THREE.SRGBColorSpace; res(t); }, undefined, () => res(new THREE.Texture())));
+  const world = await World.create(container, projectOptions);
+  if (isPhone()) world.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25)); // phones: fewer pixels, smooth frame rate
+  world.renderer.setClearColor(0x000000, 0);
+  if (!world.session) world.scene.background = new THREE.Color(0x030406);
+  const px = Math.max(1, world.renderer.getPixelRatio());
+  setContext({ world, data, tex, obs, px });
+  world.registerSystem(ParallaxSystem);
+  world.visibilityState.subscribe((v) => { world.scene.background = v === 'non-immersive' ? new THREE.Color(0x030406) : null; });
+
+  meta.innerHTML = `observer <b id="obs">${obs.label}</b><br><b>${data.meta.count.toLocaleString('en-US')}</b> stars · <b>${data.exo.planets.toLocaleString('en-US')}</b> exoplanets · <b>${data.tle.sats.length}</b> satellites · ephemeris ${data.eph.fetched.slice(0, 10)}<br>HYG v4.1 · NASA Exoplanet Archive · JPL Horizons · CelesTrak · CMB map ESA/Planck Collaboration`;
+  const enter = $('enter') as HTMLButtonElement;
+  enter.disabled = false; enter.textContent = 'Enter the sky';
+  ($('preview') as HTMLButtonElement).disabled = false;
+  // phones: camera + gyroscope overlay (WebXR phone AR can't do the hand tracking this app is built around)
+  const phone = isPhone();
+  if (phone) { enter.textContent = 'Point at the sky'; ($('preview') as HTMLButtonElement).style.display = 'none'; }
+  enter.onclick = async () => {
+    sfx.unlock();
+    if (!phone) return world.launchXR();
+    const res = await startPhoneAR(world.camera, (absolute) => (window as unknown as { __px: { phoneMode(a: boolean): void } }).__px.phoneMode(absolute));
+    if (!res.ok) { meta.innerHTML = `<span style="color:#ff6a4d">${res.why}</span>`; return; }
+    world.scene.background = null; world.renderer.setClearColor(0x000000, 0); setRd(+rd.value);
+    document.body.classList.add('preview');
+  };
+  // phone: how strongly the sky is laid over the camera image (remembered)
+  const ov = $('overlay') as HTMLInputElement, canvasEl = world.renderer.domElement;
+  const setOv = (v: number) => { canvasEl.style.opacity = String(v / 100); try { localStorage.setItem('px-overlay', String(v)); } catch { /* private mode */ } };
+  try { const v = +(localStorage.getItem('px-overlay') || 100); ov.value = String(v); setOv(v); } catch { /* ignore */ }
+  ov.oninput = () => setOv(+ov.value);
+  const rd = $('roomdim') as HTMLInputElement;
+  const setRd = (v: number) => { const px = (window as unknown as { __px?: { roomDim: number } }).__px; if (px) px.roomDim = v / 100; const cam = document.getElementById('phone-cam'); if (cam) cam.style.filter = `brightness(${(1 - v / 100).toFixed(2)})`; try { localStorage.setItem('px-room', String(v)); } catch { /* ignore */ } };
+  try { const v = localStorage.getItem('px-room'); if (v != null) rd.value = v; } catch { /* ignore */ }
+  rd.oninput = () => setRd(+rd.value); setTimeout(() => setRd(+rd.value), 500);
+  $('preview').onclick = () => { sfx.unlock(); document.body.classList.add('preview'); };
+  document.querySelectorAll<HTMLButtonElement>('#tools button').forEach((b) => (b.onclick = () => (window as unknown as { __px: { pressDock(id: string): void } }).__px.pressDock(b.dataset.id!)));
+})().catch((e) => { console.error(e); fail(e?.message || String(e)); });

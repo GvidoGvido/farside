@@ -1,29 +1,82 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#05070c">
-  <title>Farside</title>
-  <meta name="description" content="Ask the real night sky. Answers from NASA-checked positions, on your device, even with no signal.">
-  <link rel="stylesheet" href="/src/ui/styles.css">
-</head>
-<body>
-  <canvas id="sky" aria-label="The night sky above you, right now"></canvas>
-  <div id="labels" aria-hidden="true"></div>
-  <header class="top">
-    <div class="brand">Farside</div>
-    <span class="pill time" id="where"><span class="dot"></span><span>Locating…</span></span>
-    <span class="pill" id="ai"><span class="dot"></span><span>Checking AI…</span></span>
-  </header>
-  <main class="dock">
-    <div id="cards" aria-live="polite"></div>
-    <div class="chips" id="chips"></div>
-    <form class="ask" id="ask">
-      <input id="q" placeholder="Ask about the sky…" autocomplete="off" aria-label="Ask about the sky">
-      <button id="go">Ask</button>
-    </form>
-  </main>
-  <script type="module" src="/src/main.ts"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>Parallax — the real sky, annotated</title>
+    <meta name="description" content="Hands-first mixed-reality sky overlay for Meta Quest. Every star, planet, probe and satellite where it really is, right now." />
+    <link rel="icon" href="data:," />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@400;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+    <style>
+      :root { --ink: #f4f1ea; --dim: rgba(244,241,234,.55); --amber: #ffb547; --cyan: #8fe8ff; }
+      html, body { margin: 0; background: #030406; color: var(--ink); font-family: 'Inter Tight', system-ui, sans-serif; overflow: hidden; }
+      #scene-container { position: fixed; inset: 0; }
+      #intro { position: fixed; inset: 0; display: grid; place-items: end start; padding: clamp(20px, 5vw, 64px); pointer-events: none;
+        background: radial-gradient(ellipse at 70% 30%, transparent 0 30%, rgba(3,4,6,.55) 70%), linear-gradient(0deg, rgba(3,4,6,.85), transparent 55%); }
+      #intro > div { max-width: 640px; pointer-events: auto; }
+      .k { font: 500 11px/1 'JetBrains Mono', monospace; letter-spacing: .28em; text-transform: uppercase; color: var(--amber); display: flex; gap: 10px; align-items: center; }
+      .k::before { content: ''; width: 26px; height: 1.5px; background: var(--amber); }
+      h1 { font: 400 clamp(64px, 12vw, 148px)/.86 'Instrument Serif', serif; margin: 14px 0 10px; letter-spacing: -.01em; }
+      h1 i { color: var(--amber); }
+      p { font-size: 17px; line-height: 1.5; color: var(--dim); margin: 0 0 22px; max-width: 520px; }
+      .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+      button { font: 600 15px 'Inter Tight', sans-serif; border-radius: 999px; padding: 15px 24px; border: 1px solid var(--ink); background: var(--ink); color: #030406; cursor: pointer; }
+      button.ghost { background: transparent; color: var(--ink); border-color: rgba(244,241,234,.35); }
+      button:disabled { opacity: .4; cursor: default; }
+      .meta { margin-top: 22px; font: 400 11.5px/1.7 'JetBrains Mono', monospace; color: rgba(244,241,234,.45); letter-spacing: .04em; }
+      .meta b { color: var(--ink); font-weight: 500; }
+      .hint { position: fixed; right: 18px; bottom: 16px; font: 400 11px/1.6 'JetBrains Mono', monospace; color: rgba(244,241,234,.42); text-align: right; pointer-events: none; }
+      #tools { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: none; gap: 6px; padding: 6px; border-radius: 999px; background: rgba(8,10,14,.72); border: 1px solid rgba(244,241,234,.16); backdrop-filter: blur(10px); }
+      body.preview #tools { display: flex; }
+      #tools button { display: flex; align-items: center; gap: 8px; white-space: nowrap; background: transparent; color: var(--ink); border: 1px solid transparent; padding: 9px 14px; font: 500 11px 'JetBrains Mono', monospace; letter-spacing: .14em; text-transform: uppercase; }
+      #tools button:hover { border-color: rgba(244,241,234,.25); }
+      #tools button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+      @media (max-width: 1100px) { #tools button { font-size: 0; gap: 0; padding: 10px; } #tools { max-width: calc(100vw - 32px); } }
+      #tools button.on { color: var(--amber); border-color: rgba(255,181,71,.45); background: rgba(255,181,71,.08); }
+      #tools svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; }
+      body.immersive #intro, body.immersive .hint, body.immersive #tools { display: none; }
+      body.preview .hint { bottom: 76px; }
+      body.phone .hint { display: none; }
+      #overlay-ctl { display: none; position: fixed; top: calc(12px + env(safe-area-inset-top)); right: 12px; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 999px; background: rgba(8,10,14,.62); border: 1px solid rgba(244,241,234,.16); backdrop-filter: blur(10px); font: 500 10px 'JetBrains Mono', monospace; letter-spacing: .14em; text-transform: uppercase; color: var(--ink); }
+      body.phone #overlay-ctl { display: flex; flex-direction: column; align-items: stretch; border-radius: 18px; gap: 6px; }
+      #overlay-ctl label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+      #roomdim { width: 120px; accent-color: #8fe8ff; }
+      #overlay { width: 120px; accent-color: #ffb547; }
+      body.phone, body.phone canvas { touch-action: none; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+      body.phone #tools { bottom: calc(14px + env(safe-area-inset-bottom)); max-width: calc(100vw - 20px); overflow-x: auto; }
+      body.phone #tools button { padding: 9px 10px; letter-spacing: .08em; }
+      body.phone #scene-container canvas { background: transparent !important; }
+      body.preview #intro { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="scene-container"></div>
+    <section id="intro"><div>
+      <div class="k">Mixed reality · Meta Quest · hands only</div>
+      <h1>Parallax<i>.</i></h1>
+      <p>Look up. Everything in the real sky gets a name, a contour and a distance: 42,000 stars, the planets, the Moon, Voyager, the ISS. Look at something, it locks on. Pinch to open it up.</p>
+      <div class="row"><button id="enter" disabled>Loading the sky…</button><button class="ghost" id="preview">Preview here</button></div>
+      <div class="meta" id="meta">locating…</div>
+      <div class="meta" id="soundhint" style="opacity:.7;transition:opacity 1.2s">♪ click or tap anywhere to start the sound · best with headphones</div>
+    </div></section>
+    <nav id="tools">
+      <button data-id="space"><svg viewBox="0 0 24 24"><circle cx="6" cy="17" r="2.6" fill="currentColor"/><circle cx="11" cy="12" r="1.7" fill="currentColor"/><circle cx="15" cy="8.5" r="1.1" fill="currentColor"/><circle cx="18.5" cy="5.5" r=".7" fill="currentColor"/></svg>3D space</button>
+      <button data-id="cmb" aria-label="First light: the oldest light in the universe"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5" opacity=".6"/><circle cx="12" cy="12" r="10" opacity=".3"/></svg>First light</button>
+      <button data-id="ground" aria-label="Horizon: show only the sky above your horizon"><svg viewBox="0 0 24 24"><path d="M2 14h20"/><circle cx="8" cy="8" r="1" fill="currentColor"/><circle cx="15" cy="6" r=".8" fill="currentColor"/><circle cx="18" cy="10" r=".9" fill="currentColor"/></svg>Horizon</button>
+      <button data-id="blur" aria-label="Motion blur on or off"><svg viewBox="0 0 24 24"><path d="M3 8h11M5 12h10M7 16h8" opacity=".8"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>Blur</button>
+      <button data-id="deep"><svg viewBox="0 0 24 24"><circle cx="8" cy="8" r="1.6" fill="currentColor"/><circle cx="15" cy="6" r="1" fill="currentColor"/><circle cx="17" cy="13" r="1.8" fill="currentColor"/><circle cx="10" cy="15" r="1" fill="currentColor"/><circle cx="12" cy="11" r=".7" fill="currentColor"/></svg>Deep sky</button>
+      <button data-id="align"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>Re-align</button>
+      <button data-id="time" aria-label="Time-lapse: a night in 20 seconds"><svg viewBox="0 0 24 24"><circle cx="11" cy="13" r="7"/><path d="M11 9v4l3 2M19 3v4M17 5h4"/></svg>Time-lapse</button>
+      <button data-id="epoch" aria-label="Deep time: travel 200,000 years with the stars on their real paths"><svg viewBox="0 0 24 24"><path d="M7 3h10l-5 9zM7 21h10l-5-9z"/></svg>Deep time</button>
+      <button data-id="sound"><svg viewBox="0 0 24 24"><path d="M4 9h3l4-4v14l-4-4H4z"/><path d="M15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></svg>Sound</button>
+      <button data-id="now"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="6" opacity=".6"/></svg>Live</button>
+      <button data-id="voice" aria-label="Voice guide"><svg viewBox="0 0 24 24"><circle cx="10" cy="9" r="3.5"/><path d="M4 20c1.5-4 10.5-4 12 0M17 7a4 4 0 0 1 0 6M19.5 5a7 7 0 0 1 0 10"/></svg>Voice</button>
+      <button data-id="help" aria-label="How to use Parallax"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .8-1 1.5V14M12 17.2v.1"/></svg>Help</button>
+    </nav>
+    <div id="overlay-ctl"><label><span>Sky</span><input type="range" id="overlay" min="15" max="100" value="100" aria-label="Sky overlay strength" /></label><label><span>Dim room</span><input type="range" id="roomdim" min="0" max="100" value="45" aria-label="Dim the camera image, up to full immersion" /></label></div>
+    <div class="hint">Preview: drag to look · click to pinch · wheel to zoom · Esc close</div>
+    <script type="module" src="/src/universe/index.ts"></script>
+  </body>
 </html>
