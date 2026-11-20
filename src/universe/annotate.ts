@@ -114,7 +114,25 @@ export class Annotator {
    * Places the labels for this frame. `skyM` takes sky (ICRF) directions to the scene; `fov` is the vertical field
    * of view in degrees; `show` is false in 3D space or deep time, where Parallax's own labels apply.
    */
+  private last: { cam: THREE.PerspectiveCamera; skyM: THREE.Matrix4; localM?: THREE.Matrix4 } | null = null;
+  /** Where a target is on screen right now (CSS px), or null when it is behind you or off screen. */
+  screenOf(t: AnnotationTarget): { x: number; y: number } | null {
+    const L = this.last; if (!L) return null;
+    const it = this.items.find((x) => same(x.target, t));
+    if (!it) return null;
+    const d = this.v.copy(it.dir).transformDirection(it.local ? (L.localM ?? L.skyM) : L.skyM);
+    const p = d.clone().multiplyScalar(500).add(L.cam.getWorldPosition(new THREE.Vector3())).project(L.cam);
+    if (p.z > 1 || Math.abs(p.x) > 1.2 || Math.abs(p.y) > 1.2) return null;
+    return { x: (p.x * 0.5 + 0.5) * innerWidth, y: (-p.y * 0.5 + 0.5) * innerHeight };
+  }
+  /** The scene direction of a target (for turning the view to it). */
+  dirOf(t: AnnotationTarget): THREE.Vector3 | null {
+    const L = this.last, it = this.items.find((x) => same(x.target, t));
+    return L && it ? it.dir.clone().transformDirection(it.local ? (L.localM ?? L.skyM) : L.skyM) : null;
+  }
+
   update(cam: THREE.PerspectiveCamera, skyM: THREE.Matrix4, show: boolean, belowHorizon = false, eyeLimit = 5, localM?: THREE.Matrix4) {
+    this.last = { cam, skyM, localM };
     if (!this.enabled || !show) { this.el.style.display = 'none'; return; }
     this.el.style.display = '';
     if (this.items.length && this.items[0].prio < this.items[this.items.length - 1].prio) this.items.sort((a, b) => b.prio - a.prio);
@@ -128,7 +146,7 @@ export class Annotator {
     const showCon = fov > 12;
     // the app's own controls (app bar, answer card, ask bar, layers) count as occupied: no label goes under them
     if (++this.frame % 20 === 1) {
-      this.blocked = [...document.querySelectorAll<HTMLElement>('#appbar > *, .dock > *, #tools:not([hidden]), #overlay-ctl')]
+      this.blocked = [...document.querySelectorAll<HTMLElement>('#appbar > *, .dock > *, #tools:not([hidden]), #overlay-ctl, #obj-panel, #branches .br')]
         .map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0)
         .map((r) => ({ x0: r.left - 6, y0: r.top - 6, x1: r.right + 6, y1: r.bottom + 6 }));
     }
@@ -161,4 +179,13 @@ export class Annotator {
     }
     for (const [id, n] of this.pool) n.el.style.display = shown.has(id) ? '' : 'none';
   }
+}
+
+function same(a: AnnotationTarget, b: AnnotationTarget): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === 'candidate' && b.kind === 'candidate') return a.cand === b.cand || (a.cand.kind === b.cand.kind && a.cand.name === b.cand.name);
+  if (a.kind === 'dso' && b.kind === 'dso') return a.dso.cat === b.dso.cat;
+  if (a.kind === 'constellation' && b.kind === 'constellation') return a.id === b.id;
+  if (a.kind === 'cloud' && b.kind === 'cloud') return a.report.layer === b.report.layer;
+  return false;
 }

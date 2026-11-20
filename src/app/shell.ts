@@ -5,7 +5,7 @@ import { createGuide, type Source } from "../ai/guide";
 import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
-import { showCard } from "./inspect";
+import { showCard, closeCard, type Anchor } from "./inspect";
 import { classify, hourAt, totalCover, trend, type Forecast } from "../engine/weather";
 import type { AnnotationTarget } from "../universe/annotate.js";
 import type { Data } from "../universe/data.js";
@@ -18,6 +18,10 @@ type Universe = {
   setSpace(on: boolean): void;
   pressDock(id: string): void;
   screenMode(): void;
+  objectOnScreen(): Anchor | null;
+  closeObject(): void;
+  turnToDir(dir: unknown): boolean;
+  annot: { screenOf(t: AnnotationTarget): { x: number; y: number } | null; dirOf(t: AnnotationTarget): unknown };
 };
 type Obs = { lat: number; lon: number; label: string };
 export type ShellOptions = { obs: Obs; phone: boolean; startAR: () => Promise<boolean>; data: Data };
@@ -114,12 +118,31 @@ export function initShell(opts: ShellOptions) {
 
   // ---------------------------------------------------------------- object cards (tap any label)
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  addEventListener("farside:closed", () => closeCard(true));
   addEventListener("farside:inspect", (e) => {
-    showCard((e as CustomEvent<AnnotationTarget>).detail, {
+    const t = (e as CustomEvent<AnnotationTarget>).detail, u = universe();
+    // planets, stars and the Moon open in the universe (the object swells up beside the panel); everything else is
+    // turned to where it really is in the sky, and its facts branch off it there
+    if (t.kind !== "candidate" && u) { u.closeObject(); const d = u.annot.dirOf(t); if (d && mode !== "ar") u.turnToDir(d); }
+    showCard(t, {
       data: opts.data, tz, guide,
       observer: () => ({ lat: obs.lat, lon: obs.lon, elevationM: 0 }),
-      ask: (q) => ask(q, obs),
-      centre: (name) => universe()?.turnTo(name),
+      context: weatherFacts,
+      anchor: (tt) => {
+        const v = universe(); if (!v) return null;
+        const o = tt.kind === "candidate" ? v.objectOnScreen() : null;
+        if (o) return o;
+        const p = v.annot.screenOf(tt);
+        return p ? { x: p.x, y: p.y, r: tt.kind === "constellation" ? 34 : 10, ring: 1 } : null;
+      },
+      show: (tt) => {
+        const v = universe(); if (!v) return;
+        closeCard(); v.closeObject();
+        if (tt.kind === "candidate") setTimeout(() => v.turnTo(tt.cand.name), 50);
+        else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d); }
+      },
+      fly: (body) => { const v = universe(); if (!v) return; closeCard(); v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(body), 400); },
+      close: () => universe()?.closeObject(),
     });
   });
 }

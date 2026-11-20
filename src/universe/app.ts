@@ -40,6 +40,8 @@ export function setContext(c: Ctx) { ctx = c; }
 const KIND_LABEL: Record<Candidate['kind'], string> = { star: 'Star', planet: 'Planet', earth: 'Planet', moon: 'Moon', sun: 'Sun', probe: 'Spacecraft', satellite: 'Satellite', dso: 'Deep sky', exohost: 'Planetary system', comet: 'Comet', asteroid: 'Near-Earth asteroid', artifact: 'Discovery' };
 
 const SGR_DIR = (() => { const o = DSOS.find((x) => x.id === 'SgrA')!; return new THREE.Vector3(Math.cos(o.dec * DEG) * Math.cos(o.ra * DEG), Math.cos(o.dec * DEG) * Math.sin(o.ra * DEG), Math.sin(o.dec * DEG)); })();
+/** Width of the app's object panel on wide screens (src/app/app.css .card.obj). */
+const PANEL_PX = 400;
 
 export class ParallaxSystem extends createSystem({}) {
   private sky!: Sky;
@@ -234,6 +236,33 @@ export class ParallaxSystem extends createSystem({}) {
     let yaw = Math.atan2(-dir.x, -dir.z);
     yaw = from.yaw + ((((yaw - from.yaw) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
     this.turn = { from, to: { yaw, pitch }, t0: this.t, dur };
+    return true;
+  }
+  /** Where the open object is drawn on screen: centre and radius in CSS px (Saturn's rings reach `ring` × r). */
+  objectOnScreen(): { x: number; y: number; r: number; ring: number } | null {
+    const ins = this.inspect; if (!ins) return null;
+    const cam = ctx.world.camera as THREE.PerspectiveCamera, f = (innerHeight / 2) / Math.tan((cam.fov * DEG) / 2);
+    const camPos = cam.getWorldPosition(new THREE.Vector3());
+    let p: THREE.Vector3, rad: number;
+    if (this.giant && this.giant.cand === ins.cand && this.giant.g.group.visible) {
+      p = this.giant.g.group.getWorldPosition(new THREE.Vector3());
+      rad = this.giant.g.group.scale.x / Math.max(1e-3, p.distanceTo(camPos));
+    } else {
+      p = ins.holo.root.getWorldPosition(new THREE.Vector3());
+      rad = (ins.lay.fit * ins.root.scale.x) / Math.max(0.05, p.distanceTo(camPos));
+    }
+    const q = p.clone().project(cam); if (q.z > 1) return null;
+    return { x: (q.x * 0.5 + 0.5) * innerWidth, y: (-q.y * 0.5 + 0.5) * innerHeight, r: rad * f, ring: ins.cand.name === 'Saturn' ? 2.3 : 1 };
+  }
+  /** Closes the open object (its card was closed in the app). */
+  closeObject() { this.closeInspect(); }
+  /** Turns the on-screen view smoothly to a direction in the scene. */
+  turnToDir(dir: THREE.Vector3, dur = 1.2) {
+    if (!this.getView || this.phone) return false;
+    const from = this.getView();
+    let yaw = Math.atan2(-dir.x, -dir.z);
+    yaw = from.yaw + ((((yaw - from.yaw) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
+    this.turn = { from, to: { yaw, pitch: THREE.MathUtils.clamp(Math.asin(dir.y), -1.3, 1.45) }, t0: this.t, dur };
     return true;
   }
   /** Opens the details of a named object (as if it had been clicked when locked on). */
@@ -1227,6 +1256,13 @@ export class ParallaxSystem extends createSystem({}) {
       dist = Math.max(1.0, 0.58 / (0.5 * v), 1.05 / (0.6 * h));
       giantAng = Math.atan(Math.tan(giantAng) / dist); // the real planet shrinks with the distance, so it still sits beside the card
     }
+    if (!ctx.world.session) {
+      // Farside: the object's card is the app's side panel (left on wide screens, a bottom sheet on narrow ones);
+      // the object sits in the middle of the space left free, with room around it for its facts
+      const cam = ctx.world.camera as THREE.PerspectiveCamera, f = (innerHeight / 2) / Math.tan((cam.fov * DEG) / 2);
+      const wide = innerWidth >= 900, offX = wide ? ((PANEL_PX + 24) / 2 / f) * dist / 1.3 : 0, offY = wide ? 0.02 : (innerHeight * 0.2 / f) * dist / 1.3;
+      return { scale: 1.3, dist, holo: V(offX, offY), panel: V(-0.22, 0, 0.03), panelYaw: 0.24, fit: 0.12, giant: V(offX, offY), giantAng: giantAng * 0.75 };
+    }
     return { scale: 1.3, dist, holo: V(0.2, 0), panel: V(-0.22, 0, 0.03), panelYaw: 0.24, fit: 0.17, giant: V(0.235, 0), giantAng };
   }
   private openInspect(c: Candidate, d: Date) {
@@ -1299,6 +1335,7 @@ export class ParallaxSystem extends createSystem({}) {
     this.inspect.root.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose?.(); });
     this.inspect.hint?.dispose();
     this.inspect = null; sfx.close(); narrator.stop(); this.drag = null; this.spinV.set(0, 0); this.pinch2 = null;
+    window.dispatchEvent(new CustomEvent('farside:closed'));
     if (this.tut === 2 || this.tut === 3) this.setTut(4);
     this.giant?.g.close();
   }

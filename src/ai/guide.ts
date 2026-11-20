@@ -47,6 +47,15 @@ const ANSWER_SYSTEM =
   "If the facts include the weather, take the clouds into account: say whether clouds will hide it and when the sky clears. " +
   "Plain words, no markdown, no lists.";
 
+const CHAT_SYSTEM =
+  "You are Farside, a calm, knowledgeable guide talking with a stargazer about one object in their sky (looking_at in the facts). " +
+  "Answer in two to four short sentences, conversationally; 'it' means that object. " +
+  "Positions, times, distances, brightness and the weather must come from the facts JSON; never invent those. " +
+  "Use the derived facts given (luminosity_suns, estimated_radius_suns, light_left and so on) and say they are estimates when they are. " +
+  "For everything else (what it looks like in binoculars or a telescope, what it is made of, how it formed, its history and the stories behind it) " +
+  "answer from well-established astronomy, and keep any numbers to widely published values. If something is genuinely unknown, say so. " +
+  "Build on the earlier turns of the conversation if there are any. Plain words, no markdown, no lists.";
+
 export type GuideOptions = { mode?: InferenceMode };
 
 export function createGuide(ai: AI, opts: GuideOptions = {}) {
@@ -75,6 +84,17 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     },
   });
 
+  const chat: GenerativeModel = getGenerativeModel(ai, {
+    mode,
+    onDeviceParams: {
+      createOptions: { expectedInputs: LANG, expectedOutputs: LANG, initialPrompts: [{ role: "system", content: CHAT_SYSTEM }] } as never,
+    },
+    inCloudParams: {
+      model: "gemini-3.5-flash-lite",
+      systemInstruction: CHAT_SYSTEM,
+      generationConfig: { temperature: 0.4, maxOutputTokens: 300, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
+    },
+  });
   const describer: GenerativeModel = getGenerativeModel(ai, {
     mode,
     onDeviceParams: {
@@ -128,7 +148,7 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     async ask(
       question: string,
       observer: Observer,
-      opts: { now?: Date; tz?: string; on?: GuideEvents; signal?: AbortSignal; context?: Record<string, unknown> } = {},
+      opts: { now?: Date; tz?: string; on?: GuideEvents; signal?: AbortSignal; context?: Record<string, unknown>; chat?: boolean } = {},
     ): Promise<Answer> {
       const { now = new Date(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone, on = {} } = opts;
       const t0 = performance.now();
@@ -146,12 +166,12 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
       );
       on.understood?.(understood.value, understood.step);
       const facts: Facts = factsFor(understood.value, now, observer, tz);
-      if (path === "single_pass") facts.whole_sky = skySnapshot(now, observer, tz);
+      if (path === "single_pass" && !opts.chat) facts.whole_sky = skySnapshot(now, observer, tz);
       if (opts.context) Object.assign(facts, opts.context);
       on.facts?.(facts);
       const answered = await run(
         async () => {
-          const r = await answer.generateContentStream(`Question: ${question}\nFacts (JSON): ${JSON.stringify(facts)}`, { signal: opts.signal });
+          const r = await (opts.chat ? chat : answer).generateContentStream(`Question: ${question}\nFacts (JSON): ${JSON.stringify(facts)}`, { signal: opts.signal });
           let text = "";
           let source: Source = "in_cloud";
           for await (const chunk of r.stream) {

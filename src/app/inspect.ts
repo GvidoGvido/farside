@@ -1,21 +1,36 @@
-// Object cards: tap anything in the sky (a star, planet, the Moon, a deep-sky object, a constellation) and get a card
-// with live data (where it is now, rise/set, brightness, distance, type), an AI-written description from those facts,
-// and actions. Every number on the card comes from the sky engine or a catalogue; the AI only writes the words.
+// Objects: tap anything in the sky (a star, planet, the Moon, a deep-sky object, a constellation, a cloud) and it
+// opens as a specimen. Its facts branch off it in the sky on leader lines, like an annotated plate; a side panel
+// holds its live data, an AI description written from that data, and a conversation about it: ask anything, and
+// every answer goes through the same pipeline as the main ask bar (understood → computed by the sky engine →
+// worded by the AI from those facts), with the object and the conversation so far as context.
+// Every number on the card and on the branches comes from the sky engine or a catalogue; the AI only writes words.
 import type { Data } from "../universe/data.js";
 import type { AnnotationTarget, DsoEntry } from "../universe/annotate.js";
 import { LATIN } from "../universe/annotate.js";
 import { DSOS } from "../universe/data.js";
+import { DSO as DSO_FACTS, STAR as STAR_FACTS } from "../universe/facts.js";
 import { PLANET } from "../engine/reference";
 import { altAzOfJ2000, compass, position, riseSet, riseSetJ2000, SOLAR_SYSTEM, type Observer, type SolarSystemBody } from "../engine/sky";
-import type { Source } from "../ai/guide";
+import type { Source, createGuide } from "../ai/guide";
 
-type Guide = { describe(f: Record<string, unknown>, on?: (t: string, s: Source) => void): Promise<{ text: string | null; step: { source: Source; ms: number } }> };
-export type CardContext = { data: Data; observer: () => Observer; guide: Guide; ask: (q: string) => void; centre: (name: string) => void; tz: string };
+type Guide = ReturnType<typeof createGuide>;
+export type Anchor = { x: number; y: number; r: number; ring: number };
+export type CardContext = {
+  data: Data; observer: () => Observer; guide: Guide; tz: string;
+  /** extra facts for the AI (the weather) */
+  context: () => Record<string, unknown> | undefined;
+  /** where the object is on screen right now */
+  anchor: (t: AnnotationTarget) => Anchor | null;
+  show: (t: AnnotationTarget) => void;
+  fly: (body: SolarSystemBody) => void;
+  close: () => void;
+};
 
 const LY_PER_PC = 3.261563777;
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const time = (d: Date | null, tz: string) => (d ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: tz }) : "—");
-const SOURCE_LABEL: Record<Source, string> = { on_device: "On-device", in_cloud: "Cloud", rules: "" };
+const SOURCE_LABEL: Record<Source, string> = { on_device: "on-device", in_cloud: "in the cloud", rules: "instantly" };
+const fmtMs = (ms: number) => (ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);
 function nice(n: number) { return n >= 1e9 ? `${r1(n / 1e9)} billion` : n >= 1e6 ? `${r1(n / 1e6)} million` : n >= 1e4 ? Math.round(n).toLocaleString("en-US") : `${r1(n)}`; }
 
 const GREEK: Record<string, string> = { Alp: "α", Bet: "β", Gam: "γ", Del: "δ", Eps: "ε", Zet: "ζ", Eta: "η", The: "θ", Iot: "ι", Kap: "κ", Lam: "λ", Mu: "μ", Nu: "ν", Xi: "ξ", Omi: "ο", Pi: "π", Rho: "ρ", Sig: "σ", Tau: "τ", Ups: "υ", Phi: "φ", Chi: "χ", Psi: "ψ", Ome: "ω" };
@@ -28,10 +43,35 @@ function designation(bf: string): string {
   return [bayer, flam ? `${flam} ${con}` : ""].filter(Boolean).join(" · ") || bf;
 }
 
-type Card = { kicker: string; title: string; subtitle?: string; stats: [string, string][]; facts: Record<string, unknown>; centre?: string; askAbout: string };
+/** When the light reaching you now set off, put in human terms (dates from standard references, rounded). */
+export function lightLeft(yearsAgo: number, now = new Date()): string {
+  const y = Math.round(yearsAgo), year = now.getFullYear() - y;
+  const yr = (n: number) => (n > 0 ? `${n}` : `${-n} BC`);
+  if (y < 2000) return `in ${yr(year)}`;
+  if (y < 5200) return `around ${yr(Math.round(year / 100) * 100)}${y > 4450 && y < 4700 ? ", as the Great Pyramid rose" : ""}`;
+  const ago = `${nice(y)} years ago`;
+  if (y < 11700) return `${ago}, before writing existed`;
+  if (y < 115000) return `${ago}, in the last Ice Age`;
+  if (y < 300000) return `${ago}, when the first modern humans lived`;
+  if (y < 2.8e6) return `${ago}, before modern humans existed`;
+  if (y < 66e6) return `${ago}, before the first humans`;
+  if (y < 233e6) return `${ago}, when dinosaurs walked the Earth`;
+  if (y < 539e6) return `${ago}, before the dinosaurs`;
+  if (y < 4.54e9) return `${ago}, before complex life on Earth`;
+  return `${ago}, before the Earth existed`;
+}
 
-/** Builds a card's content (shown immediately) and the facts the AI will describe. */
-export function cardFor(t: AnnotationTarget, ctx: CardContext): Card | null {
+/** A fact on a leader line around the object: a short label and value, or a sentence. */
+export type Branch = { k: string; v: string; long?: boolean };
+type Card = {
+  kicker: string; title: string; subtitle?: string; stats: [string, string][]; facts: Record<string, unknown>;
+  branches: Branch[]; suggest: string[]; body?: SolarSystemBody;
+};
+
+const starColour = (t: number) => t > 25000 ? "blue" : t > 10000 ? "blue-white" : t > 7500 ? "white" : t > 6000 ? "yellow-white" : t > 5200 ? "yellow" : t > 3700 ? "orange" : "red";
+
+/** Builds a card's content (shown immediately), its branches, and the facts the AI will use. */
+export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "observer" | "tz">): Card | null {
   const obs = ctx.observer(), now = new Date(), tz = ctx.tz;
   const where = (alt: number, az: number) => (alt > 0 ? `${r1(alt)}° above ${compass(az)}` : `below the horizon (${compass(az)})`);
 
@@ -39,16 +79,27 @@ export function cardFor(t: AnnotationTarget, ctx: CardContext): Card | null {
     const b = t.cand.name as SolarSystemBody;
     const p = position(b, now, obs), rs = riseSet(b, now, obs), ref = PLANET[b];
     const kind = b === "Sun" ? "Star" : b === "Moon" ? "Moon" : "Planet";
+    const dist = p.distanceKm > 1e7 ? `${r1(p.distanceKm / 149597870.7)} AU` : `${Math.round(p.distanceKm).toLocaleString("en-US")} km`;
+    const light = p.lightTimeS < 120 ? `${r1(p.lightTimeS)} seconds` : `${Math.round(p.lightTimeS / 60)} minutes`;
     const stats: [string, string][] = [
       ["Now", where(p.altApparent, p.az)],
       ["Brightness", `magnitude ${r1(p.mag)}`],
-      ["Distance", p.distanceKm > 1e7 ? `${r1(p.distanceKm / 149597870.7)} AU` : `${Math.round(p.distanceKm).toLocaleString("en-US")} km`],
-      ["Light takes", p.lightTimeS < 120 ? `${r1(p.lightTimeS)} s` : `${r1(p.lightTimeS / 60)} min`],
+      ["Distance", dist],
       ["Rises · sets", `${time(rs.rise, tz)} · ${time(rs.set, tz)}`],
       ...(b !== "Sun" ? ([["Lit", `${Math.round(p.phase * 100)}%`]] as [string, string][]) : []),
-      ...((ref?.stats ?? []).slice(0, 2) as [string, string][]),
     ];
-    return { kicker: kind, title: b, stats, centre: b, askAbout: `Tell me about ${b}`, facts: { object: b, kind, now: stats[0][1], magnitude: r1(p.mag), distance: stats[2][1], reference: ref } };
+    const refStats = (ref?.stats ?? []) as [string, string][];
+    const branches: Branch[] = [
+      { k: "Its light left", v: `${light} ago` },
+      { k: "Distance now", v: dist },
+      ...refStats.slice(0, 3).map(([k, v]) => ({ k, v })),
+      ...(ref?.facts ?? []).slice(0, 2).map((v) => ({ k: "Did you know", v, long: true })),
+    ];
+    const suggest = b === "Sun" ? ["When does it set today?", "When does it rise tomorrow?", "Why is it that colour at sunset?"]
+      : b === "Moon" ? ["Why does it look like this tonight?", "When does it set?", "What are the dark patches?", "Take me there"]
+      : ["When is it best tonight?", "Could I see its moons from here?", "What's it made of?", `Take me to ${b}`];
+    return { kicker: kind, title: b, stats, branches, suggest, body: b,
+      facts: { object: b, kind, now: stats[0][1], magnitude: r1(p.mag), distance: dist, light_travel_time: light, rises: time(rs.rise, tz), sets: time(rs.set, tz), reference: ref } };
   }
 
   if (t.kind === "candidate" && t.cand.kind === "star") {
@@ -58,53 +109,84 @@ export function cardFor(t: AnnotationTarget, ctx: CardContext): Card | null {
     const a = altAzOfJ2000(ra, dec, now, obs), rs = riseSetJ2000(ra, dec, now, obs);
     const temp = Math.round(4600 * (1 / (0.92 * bv + 1.7) + 1 / (0.92 * bv + 0.62)) / 100) * 100;
     const ly = pc * LY_PER_PC;
+    // how bright it really is (absolute magnitude → luminosity), and so roughly how big (Stefan–Boltzmann)
+    const M = mag - 5 * (Math.log10(Math.max(pc, 1.3)) - 1), L = Math.pow(10, (4.83 - M) / 2.5), Rsun = Math.sqrt(L) * Math.pow(5772 / temp, 2);
+    const lum = L >= 1.5 ? `${nice(Math.round(L))}× the Sun` : L > 0.67 ? "about the Sun's light" : `${r1(L * 100)}% of the Sun's light`;
     const stats: [string, string][] = [
       ["Now", where(a.altApparent, a.az)],
       ["Brightness", `magnitude ${r1(mag)}`],
       ["Distance", `${nice(ly)} light-years`],
-      ["Its light left in", `${Math.round(new Date().getFullYear() - ly)}`],
       ["Surface", `about ${temp.toLocaleString("en-US")} K (from its colour)`],
       ["Rises · sets", rs.rise || rs.set ? `${time(rs.rise, tz)} · ${time(rs.set, tz)}` : a.altApparent > 0 ? "never sets here" : "never rises here"],
     ];
     const con = named?.con ? LATIN[named.con] ?? named.con : "";
-    return { kicker: `Star${con ? ` · ${con}` : ""}`, title: t.cand.name, subtitle: named?.bf && named.bf !== t.cand.name ? designation(named.bf) : undefined, stats, centre: t.cand.name, askAbout: `Tell me about the star ${t.cand.name}`,
-      facts: { object: t.cand.name, kind: "star", constellation: con, magnitude: r1(mag), distance_light_years: Math.round(ly), surface_temperature_K: temp, now: stats[0][1] } };
+    const branches: Branch[] = [
+      { k: "Its light left", v: lightLeft(ly) },
+      { k: "Distance", v: `${nice(ly)} light-years` },
+      { k: "Shines with", v: lum },
+      { k: "Colour", v: `${starColour(temp)} · ${temp.toLocaleString("en-US")} K` },
+      ...(Rsun > 3 || Rsun < 0.5 ? [{ k: "Size, roughly", v: Rsun > 3 ? `${nice(Math.round(Rsun))}× the Sun's width` : `${r1(Rsun)}× the Sun's width` }] : []),
+      ...(STAR_FACTS[t.cand.name] ?? []).slice(0, 2).map((v) => ({ k: "Did you know", v, long: true })),
+    ];
+    return { kicker: `Star${con ? ` · ${con}` : ""}`, title: t.cand.name, subtitle: named?.bf && named.bf !== t.cand.name ? designation(named.bf) : undefined, stats, branches: branches.slice(0, 7),
+      suggest: ["How big is it compared to the Sun?", "Will it ever explode?", "When is it highest tonight?", "Could it have planets?"],
+      facts: { object: t.cand.name, kind: "star", constellation: con, magnitude: r1(mag), distance_light_years: Math.round(ly), light_left: lightLeft(ly), surface_temperature_K: temp, colour: starColour(temp),
+        luminosity_suns: Math.round(L * 10) / 10, estimated_radius_suns: Math.round(Rsun * 10) / 10, now: stats[0][1], rises_sets: stats[4][1], notes: STAR_FACTS[t.cand.name] } };
   }
 
   if (t.kind === "dso") {
     const o: DsoEntry = t.dso;
     const a = altAzOfJ2000(o.ra, o.dec, now, obs), rs = riseSetJ2000(o.ra, o.dec, now, obs);
     const known = DSOS.find((d) => d.id === o.id || d.id === o.cat.replace(" ", ""));
+    const notes = (known && DSO_FACTS[known.id]) || [];
+    const eye = o.mag === null ? null : o.mag <= 6 ? "naked eye" : o.mag <= 9 ? "binoculars" : "a telescope";
+    const size = o.size ? (o.size >= 30 ? `${r1(o.size / 60)}°` : `${r1(o.size)}′`) : null;
     const stats: [string, string][] = [
       ["Now", where(a.altApparent, a.az)],
-      ...(o.mag !== null ? ([["Brightness", `magnitude ${r1(o.mag)}${o.mag <= 6 ? " · naked eye" : o.mag <= 9 ? " · binoculars" : " · telescope"}`]] as [string, string][]) : []),
-      ...(o.size ? ([["Size on the sky", o.size >= 30 ? `${r1(o.size / 60)}°${o.size > 30 ? ` (the Moon is 0.5°)` : ""}` : `${r1(o.size)}′`]] as [string, string][]) : []),
+      ...(o.mag !== null ? ([["Brightness", `magnitude ${r1(o.mag)} · ${eye}`]] as [string, string][]) : []),
+      ...(size ? ([["Size on the sky", size]] as [string, string][]) : []),
       ...(known ? ([["Distance", `${nice(known.ly)} light-years`]] as [string, string][]) : []),
       ["Catalogue", [o.messier ? `Messier ${o.messier}` : "", o.cat].filter(Boolean).join(" · ")],
       ["Rises · sets", rs.rise || rs.set ? `${time(rs.rise, tz)} · ${time(rs.set, tz)}` : a.altApparent > 0 ? "never sets here" : "never rises here"],
     ];
     const con = LATIN[o.con] ?? o.con;
-    return { kicker: `${o.type} · ${con}`, title: o.name || o.id, subtitle: o.name ? o.id : undefined, stats, askAbout: `Tell me about ${o.name || o.id}`,
-      facts: { object: o.name || o.id, catalogue: o.id, kind: o.type, constellation: con, magnitude: o.mag, size_arcmin: o.size, ...(known ? { distance_light_years: known.ly, note: known.note } : {}), now: stats[0][1] } };
+    const branches: Branch[] = [
+      { k: "What it is", v: o.type },
+      ...(known ? [{ k: "Its light left", v: lightLeft(known.ly) }, { k: "Distance", v: `${nice(known.ly)} light-years` }] : []),
+      ...(o.size && o.size >= 10 ? [{ k: "On the sky", v: o.size >= 30 ? `${r1(o.size / 30)}× the full Moon's width` : `${Math.round((o.size / 30) * 100)}% of the full Moon's width` }] : []),
+      ...(eye ? [{ k: "To see it", v: eye === "naked eye" ? "naked eye, from a dark site" : eye }] : []),
+      { k: "In", v: con },
+      ...[...(known?.note ? [known.note] : []), ...notes].slice(0, 2).map((v) => ({ k: "Did you know", v, long: true })),
+    ];
+    return { kicker: `${o.type} · ${con}`, title: o.name || o.id, subtitle: o.name ? o.id : undefined, stats, branches: branches.slice(0, 7),
+      suggest: ["What would I see in binoculars?", "How far away is that, really?", "When is it best placed tonight?"],
+      facts: { object: o.name || o.id, catalogue: o.id, kind: o.type, constellation: con, magnitude: o.mag, size_arcmin: o.size, ...(known ? { distance_light_years: known.ly, light_left: lightLeft(known.ly), note: known.note } : {}), notes, now: stats[0][1] } };
   }
 
   if (t.kind === "constellation") {
     const con = ctx.data.cons.cons.find((c) => c.id === t.id);
     const stars = [...new Set(con?.segs ?? [])].map((i) => ({ i, mag: ctx.data.stars[i * 5 + 3], name: ctx.data.meta.named[String(i)]?.n })).sort((a, b) => a.mag - b.mag);
     const brightest = stars.filter((s) => s.name && /^[A-Z][a-z]/.test(s.name)).slice(0, 3).map((s) => s.name!);
-    // centre of the figure, for where and when
     let sx = 0, sy = 0, sz = 0;
     for (const s of stars) { const x = ctx.data.stars[s.i * 5], y = ctx.data.stars[s.i * 5 + 1], z = ctx.data.stars[s.i * 5 + 2], d = Math.hypot(x, y, z); sx += x / d; sy += y / d; sz += z / d; }
     const ra = ((Math.atan2(sy, sx) * 180) / Math.PI + 360) % 360, dec = (Math.asin(sz / Math.hypot(sx, sy, sz)) * 180) / Math.PI;
     const a = altAzOfJ2000(ra, dec, now, obs), rs = riseSetJ2000(ra, dec, now, obs);
+    const dists = stars.map((s) => Math.hypot(ctx.data.stars[s.i * 5], ctx.data.stars[s.i * 5 + 1], ctx.data.stars[s.i * 5 + 2]) * LY_PER_PC).sort((x, y) => x - y);
     const stats: [string, string][] = [
       ["Now", where(a.altApparent, a.az)],
       ["Highest next", rs.transit ? `${time(rs.transit, tz)} · ${Math.round(rs.transitAlt)}° up` : `now · ${Math.round(rs.transitAlt)}° up`],
       ["Brightest stars", brightest.join(", ") || "—"],
       ["Stars in the figure", `${stars.length}`],
     ];
-    return { kicker: "Constellation", title: t.name, subtitle: con?.name && con.name !== t.name ? `the ${con.name}` : undefined, stats, askAbout: `Tell me about the constellation ${t.name}`,
-      facts: { object: t.name, kind: "constellation", english_name: con?.name, brightest_stars: brightest, now: stats[0][1], highest_next: stats[1][1] } };
+    const branches: Branch[] = [
+      ...(con?.name && con.name !== t.name ? [{ k: "Means", v: `the ${con.name}` }] : []),
+      { k: "Brightest", v: brightest[0] ?? "—" },
+      ...(dists.length > 1 ? [{ k: "Its stars lie", v: `${nice(Math.round(dists[0]))} to ${nice(Math.round(dists[dists.length - 1]))} light-years away` }, { k: "Not a group", v: "Its stars only line up from here; seen from elsewhere the figure falls apart.", long: true }] : []),
+      { k: "Highest", v: stats[1][1] },
+    ];
+    return { kicker: "Constellation", title: t.name, subtitle: con?.name && con.name !== t.name ? `the ${con.name}` : undefined, stats, branches,
+      suggest: ["What's the story behind it?", "How do I find it?", "What's worth seeing in it?"],
+      facts: { object: t.name, kind: "constellation", english_name: con?.name, brightest_stars: brightest, star_distances_light_years: dists.length ? [Math.round(dists[0]), Math.round(dists[dists.length - 1])] : null, now: stats[0][1], highest_next: stats[1][1] } };
   }
 
   if (t.kind === "cloud") {
@@ -115,51 +197,199 @@ export function cardFor(t: AnnotationTarget, ctx: CardContext): Card | null {
       ["Height", r.baseKm > 0 ? `about ${r.baseKm} km` : "at the ground"],
       ["Cover here", `${Math.round(r.cover)}%`],
       ["Moving", `toward ${r.movingTo} at ${r.speedKmh} km/h`],
-      ["May bring", r.brings],
       ["Your sky", `${t.coverNow}% covered now, ${outlook}`],
       ["Forecast", `${t.source.split(" (")[0]} · ${new Date(t.forecastAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: tz })}`],
     ];
-    return { kicker: `${LAYER[r.layer]} · forecast`, title: r.type, stats, askAbout: `Will the ${r.type.toLowerCase()} spoil tonight's stargazing?`,
+    const branches: Branch[] = [
+      { k: "Height", v: r.baseKm > 0 ? `${r.baseKm} km up` : "at the ground" },
+      { k: "Made of", v: r.layer === "high" ? "ice crystals" : r.layer === "mid" ? "water droplets, some ice" : "water droplets" },
+      { k: "Moving", v: `toward ${r.movingTo}, ${r.speedKmh} km/h` },
+      { k: "May bring", v: r.brings, long: true },
+      { k: "Your sky", v: outlook },
+    ];
+    return { kicker: `${LAYER[r.layer]} · forecast`, title: r.type, stats, branches,
+      suggest: ["Will it clear tonight?", "Is rain coming?", "Why does it form at that height?"],
       facts: { object: r.type, kind: "cloud", height_km: r.baseKm, cover_percent: Math.round(r.cover), moving_toward: r.movingTo, speed_kmh: r.speedKmh, may_bring: r.brings, sky_cover_now_percent: t.coverNow, outlook } };
   }
 
   if (t.kind === "candidate") {
-    return { kicker: t.cand.kind === "satellite" ? "Satellite" : t.cand.kind, title: t.cand.name, subtitle: t.cand.sub, stats: [], centre: t.cand.name, askAbout: `Tell me about ${t.cand.name}`, facts: { object: t.cand.name, kind: t.cand.kind } };
+    return { kicker: t.cand.kind === "satellite" ? "Satellite" : t.cand.kind, title: t.cand.name, subtitle: t.cand.sub, stats: [], branches: [],
+      suggest: ["When does it pass over next?", "How fast is it going?"], facts: { object: t.cand.name, kind: t.cand.kind } };
   }
   return null;
 }
 
-/** Shows the card in the dock, then streams the AI description into it. */
+// ---------------------------------------------------------------- the branches (leader lines in the sky)
+const NS = "http://www.w3.org/2000/svg";
+/** Draws the facts around the object, following it as the view moves. Returns a function that removes them. */
+function branchesOverlay(list: Branch[], anchor: () => Anchor | null, onPick: (b: Branch) => void): () => void {
+  if (!list.length) return () => {};
+  const root = document.createElement("div"); root.id = "branches";
+  const svg = document.createElementNS(NS, "svg"); root.append(svg);
+  const items = list.map((b, i) => {
+    const el = document.createElement("button"); el.type = "button";
+    el.className = "br" + (b.long ? " long" : "");
+    el.innerHTML = `<span class="k"></span><span class="v"></span>`;
+    el.querySelector(".k")!.textContent = b.k; el.querySelector(".v")!.textContent = b.v;
+    el.style.transitionDelay = `${220 + i * 80}ms`;
+    el.onclick = () => onPick(b);
+    const path = document.createElementNS(NS, "path"); path.setAttribute("class", "ln"); path.setAttribute("pathLength", "1"); path.style.transitionDelay = `${i * 80}ms`;
+    const dot = document.createElementNS(NS, "circle"); dot.setAttribute("r", "2.4"); dot.setAttribute("class", "dt"); dot.style.transitionDelay = `${i * 80}ms`;
+    svg.append(path, dot); root.append(el);
+    return { b, el, path, dot, slot: -1, w: 0, h: 0 };
+  });
+  document.body.append(root);
+  // slots around the object: right and left columns, three rows each, then further up and down
+  const SLOTS: [number, number][] = [[1, -1], [-1, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -2], [-1, -2], [1, 2], [-1, 2]];
+  let raf = 0, laidFor = "", alive = true, shown = false, settle = 0;
+  const blocked = () => [...document.querySelectorAll<HTMLElement>("#appbar > *, .dock > *, #obj-panel")].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+  const frame = () => {
+    if (!alive) return;
+    raf = requestAnimationFrame(frame);
+    const a = anchor();
+    root.style.opacity = a ? "" : "0";
+    if (!a) return;
+    const rx = Math.max(10, a.r * a.ring), ry = Math.max(10, a.r * (a.ring > 1 ? 1.15 : 1));
+    const gap = Math.max(56, Math.min(ry * 0.95, 140));
+    // choose slots once the object has settled (it grows in), and again if the window or its size changes
+    const key = `${innerWidth}x${innerHeight}:${Math.round(a.r / 12)}`;
+    if (key !== laidFor && ++settle > 8) {
+      laidFor = key; settle = 0;
+      const taken = new Set<number>(), rects = blocked();
+      for (const it of items) {
+        it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; it.slot = -1;
+        for (let s = 0; s < SLOTS.length; s++) {
+          if (taken.has(s)) continue;
+          const [side, row] = SLOTS[s], y = a.y + row * gap, x0 = side > 0 ? a.x + rx + 64 : a.x - rx - 64 - it.w;
+          const r = { l: x0 - 6, t: y - it.h / 2 - 8, r: x0 + it.w + 6, b: y + it.h / 2 + 8 };
+          if (r.l < 8 || r.r > innerWidth - 8 || r.t < 64 || r.b > innerHeight - 8) continue;
+          if (rects.some((q) => r.l < q.right && r.r > q.left && r.t < q.bottom && r.b > q.top)) continue;
+          it.slot = s; taken.add(s); break;
+        }
+      }
+    }
+    if (!laidFor) return;
+    for (const it of items) {
+      const on = it.slot >= 0;
+      it.el.style.display = on ? "" : "none"; it.path.style.display = it.dot.style.display = on ? "" : "none";
+      if (!on) continue;
+      const [side, row] = SLOTS[it.slot], y = a.y + row * gap;
+      const ex = a.x + side * (rx + 30), endX = a.x + side * (rx + 58);
+      const ang = Math.atan2(y - a.y, ex - a.x), sx = a.x + Math.cos(ang) * (rx + 6), sy = a.y + Math.sin(ang) * (ry + 6);
+      it.path.setAttribute("d", `M${sx.toFixed(1)},${sy.toFixed(1)} L${ex.toFixed(1)},${y.toFixed(1)} L${endX.toFixed(1)},${y.toFixed(1)}`);
+      it.dot.setAttribute("cx", sx.toFixed(1)); it.dot.setAttribute("cy", sy.toFixed(1));
+      const x0 = side > 0 ? endX + 6 : endX - 6 - it.w;
+      it.el.style.transform = `translate3d(${x0.toFixed(1)}px, ${(y - it.h / 2).toFixed(1)}px, 0)`;
+      it.el.classList.toggle("left", side < 0);
+    }
+    if (!shown) { shown = true; requestAnimationFrame(() => root.classList.add("in")); }
+  };
+  raf = requestAnimationFrame(frame);
+  return () => { alive = false; cancelAnimationFrame(raf); root.classList.remove("in"); root.classList.add("out"); setTimeout(() => root.remove(), 260); };
+}
+
+// ---------------------------------------------------------------- the panel and the conversation
+let closeCurrent: ((fromUniverse?: boolean) => void) | null = null;
+let openedAt = 0;
+/** Closes the open object panel (also when the universe closes the object, e.g. a click on empty sky). */
+export function closeCard(fromUniverse = false) {
+  if (fromUniverse && performance.now() - openedAt < 1200) return; // the universe closing the previous object as this one opens
+  closeCurrent?.(fromUniverse);
+}
+
+/** Opens the object: branches in the sky, the panel with its data, description and conversation. */
 export function showCard(t: AnnotationTarget, ctx: CardContext) {
-  const c = cardFor(t, ctx);
-  if (!c) return;
+  const card = cardFor(t, ctx);
+  if (!card) return;
+  const c = card;
+  closeCurrent?.(true);
+  openedAt = performance.now();
   const el = document.createElement("section");
-  el.className = "card obj";
+  el.className = "card obj"; el.id = "obj-panel";
+  el.setAttribute("aria-label", c.title);
   el.innerHTML = `
-    <button class="x" aria-label="Close">×</button>
-    <div class="kicker"></div>
-    <h2></h2>
-    <div class="sub"></div>
-    <dl class="stats"></dl>
-    <p class="desc"><span class="caret"></span></p>
-    <div class="desc-src"></div>
-    <div class="actions"></div>`;
+    <header><button class="x" aria-label="Close">×</button><div class="kicker"></div><h2></h2><div class="sub"></div></header>
+    <div class="scroll">
+      <p class="desc"><span class="caret"></span></p>
+      <div class="desc-src"></div>
+      <dl class="stats"></dl>
+      <div class="thread" aria-live="polite"></div>
+    </div>
+    <div class="suggest"></div>
+    <form class="talk"><input autocomplete="off" /><button>Ask</button></form>`;
   el.querySelector(".kicker")!.textContent = c.kicker;
   el.querySelector("h2")!.textContent = c.title;
   const sub = el.querySelector<HTMLElement>(".sub")!;
   if (c.subtitle) sub.textContent = c.subtitle; else sub.remove();
   const dl = el.querySelector(".stats")!;
   for (const [k, v] of c.stats) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); }
-  const actions = el.querySelector(".actions")!;
-  const btn = (label: string, fn: () => void) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = fn; actions.append(b); };
-  btn("Ask about it", () => ctx.ask(c.askAbout));
-  if (c.centre) btn("Centre it", () => ctx.centre(c.centre!));
-  el.querySelector<HTMLButtonElement>(".x")!.onclick = () => el.remove();
-  document.getElementById("cards")!.replaceChildren(el);
+  const input = el.querySelector<HTMLInputElement>(".talk input")!;
+  input.placeholder = `Ask about ${c.title}…`; input.setAttribute("aria-label", `Ask about ${c.title}`);
+  const thread = el.querySelector<HTMLElement>(".thread")!, scroll = el.querySelector<HTMLElement>(".scroll")!, suggest = el.querySelector<HTMLElement>(".suggest")!;
+  document.body.append(el);
+  document.body.classList.add("obj-open");
+
+  const removeBranches = branchesOverlay(c.branches, () => ctx.anchor(t), (b) => converse(b.long ? `Tell me more: ${b.v}` : `Tell me more about its ${b.k.toLowerCase()}: ${b.v}`));
+  let alive = true;
+  const close = (fromUniverse = false) => {
+    if (!alive) return; alive = false;
+    removeBranches(); el.classList.add("out"); setTimeout(() => el.remove(), 220);
+    if (closeCurrent === close) { closeCurrent = null; document.body.classList.remove("obj-open"); }
+    if (!fromUniverse) ctx.close();
+  };
+  closeCurrent = close;
+  el.querySelector<HTMLButtonElement>(".x")!.onclick = () => close();
+
+  // the conversation: each turn is a full guide answer with this object (and the turns so far) as context
+  const history: { q: string; a: string }[] = [];
+  let busy = false;
+  const setSuggest = (list: string[]) => {
+    suggest.replaceChildren(...list.slice(0, 3).map((q) => { const b = document.createElement("button"); b.type = "button"; b.textContent = q; b.onclick = () => converse(q); return b; }));
+  };
+  setSuggest(c.suggest);
+  async function converse(q: string) {
+    q = q.trim(); if (!q || busy || !alive) return;
+    busy = true; input.value = ""; suggest.replaceChildren();
+    const turn = document.createElement("div"); turn.className = "msg";
+    turn.innerHTML = `<div class="you"></div><div class="stage"><span class="ind"></span><span>Understanding</span></div><p class="said"></p><div class="meta"></div><div class="acts"></div>`;
+    turn.querySelector(".you")!.textContent = q;
+    thread.append(turn); scroll.scrollTop = scroll.scrollHeight;
+    const stage = turn.querySelector<HTMLElement>(".stage span:last-child")!, said = turn.querySelector<HTMLElement>(".said")!, meta = turn.querySelector<HTMLElement>(".meta")!, acts = turn.querySelector<HTMLElement>(".acts")!;
+    const t0 = performance.now();
+    const a = await ctx.guide.ask(`About ${c.title}: ${q}`, ctx.observer(), {
+      chat: true,
+      context: { looking_at: c.facts, ...(history.length ? { earlier_in_this_conversation: history.slice(-3) } : {}), ...(ctx.context() ?? {}) },
+      on: {
+        understood: () => { stage.textContent = "Computing with the sky engine"; },
+        facts: () => { stage.textContent = "Writing"; },
+        text: (soFar) => { turn.querySelector(".stage")?.remove(); said.textContent = soFar; const k = document.createElement("span"); k.className = "caret"; said.append(k); scroll.scrollTop = scroll.scrollHeight; },
+      },
+    });
+    if (!alive) return;
+    turn.querySelector(".stage")?.remove();
+    said.textContent = a.text;
+    meta.textContent = `Answered ${SOURCE_LABEL[a.answered.source]} · ${fmtMs(performance.now() - t0)}`;
+    history.push({ q, a: a.text });
+    // the answer can move you: point at it, or go there
+    const target = a.action.target !== "none" ? a.action.target : c.body;
+    if (a.action.intent === "travel" && target) acts.append(btn(`Fly to ${target}`, () => ctx.fly(target as SolarSystemBody)));
+    else if (a.action.intent === "where" || a.action.intent === "rise_set") acts.append(btn("Show me", () => ctx.show(t)));
+    scroll.scrollTop = scroll.scrollHeight;
+    setSuggest(c.suggest.filter((s) => !history.some((h) => h.q === s)));
+    busy = false;
+  }
+  el.querySelector<HTMLFormElement>(".talk")!.addEventListener("submit", (e) => { e.preventDefault(); converse(input.value); });
+  (window as unknown as { __converse?: (q: string) => Promise<void> }).__converse = converse; // test hook
+
+  // the description, written from the facts
   const desc = el.querySelector<HTMLElement>(".desc")!, src = el.querySelector<HTMLElement>(".desc-src")!;
-  ctx.guide.describe(c.facts, (soFar) => { desc.textContent = soFar; }).then((r) => {
-    if (!el.isConnected) return;
-    if (r.text) { desc.textContent = r.text; src.textContent = `Written ${SOURCE_LABEL[r.step.source] ? SOURCE_LABEL[r.step.source].toLowerCase() + " " : ""}from the data above · ${r.step.ms < 1000 ? r.step.ms + " ms" : (r.step.ms / 1000).toFixed(1) + " s"}`; }
+  ctx.guide.describe(c.facts, (soFar) => { if (alive) desc.textContent = soFar; }).then((r) => {
+    if (!alive) return;
+    if (r.text) { desc.textContent = r.text; src.textContent = `Written ${SOURCE_LABEL[r.step.source]} from the data below · ${fmtMs(r.step.ms)}`; }
     else { desc.remove(); src.remove(); }
   });
+}
+
+function btn(text: string, onclick: () => void) {
+  const b = document.createElement("button"); b.type = "button"; b.textContent = text; b.onclick = onclick; return b;
 }
