@@ -58,3 +58,49 @@ export function separation(a: { alt: number; az: number }, b: { alt: number; az:
   const cos = Math.sin(a.alt * r) * Math.sin(b.alt * r) + Math.cos(a.alt * r) * Math.cos(b.alt * r) * Math.cos((a.az - b.az) * r);
   return Math.acos(Math.min(1, Math.max(-1, cos))) / r;
 }
+
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+/** Eight-point compass direction for an azimuth. */
+export const compass = (az: number) => COMPASS[Math.round((((az % 360) + 360) % 360) / 45) % 8];
+
+export type RiseSet = { rise: Date | null; transit: Date | null; set: Date | null; transitAlt: number | null };
+/**
+ * Next rise, highest point and set within a day after `date`, as seen through the atmosphere.
+ * Null rise/set means it does not cross the horizon in that window (circumpolar or never up).
+ */
+export function riseSet(body: SolarSystemBody, date: Date, observer: Observer): RiseSet {
+  const obs = toObserver(observer);
+  const t = A.MakeTime(date);
+  const rise = A.SearchRiseSet(body as A.Body, obs, +1, t, 1);
+  const set = A.SearchRiseSet(body as A.Body, obs, -1, t, 1);
+  const transit = A.SearchHourAngle(body as A.Body, obs, 0, t);
+  return {
+    rise: rise ? rise.date : null,
+    set: set ? set.date : null,
+    transit: transit.time.date.getTime() - date.getTime() < 86400000 ? transit.time.date : null,
+    transitAlt: transit.hor.altitude,
+  };
+}
+
+export type Darkness = "day" | "civil twilight" | "nautical twilight" | "astronomical twilight" | "dark";
+/** How dark the sky is, from the Sun's altitude (standard twilight limits). */
+export function darkness(date: Date, observer: Observer): { state: Darkness; sunAlt: number } {
+  // Twilight limits are defined on the Sun's geometric altitude (no refraction).
+  const sunAlt = position("Sun", date, observer).alt;
+  const state: Darkness = sunAlt > -0.833 ? "day" : sunAlt > -6 ? "civil twilight" : sunAlt > -12 ? "nautical twilight" : sunAlt > -18 ? "astronomical twilight" : "dark";
+  return { state, sunAlt };
+}
+
+/** Next time the Sun's altitude crosses `alt` going down (+1 = rising, -1 = setting), within `days`. */
+export function nextSunAltitude(alt: number, direction: 1 | -1, date: Date, observer: Observer, days = 1): Date | null {
+  const r = A.SearchAltitude(A.Body.Sun, toObserver(observer), direction, A.MakeTime(date), days, alt);
+  return r ? r.date : null;
+}
+
+/**
+ * Naked-eye magnitude limit for a body to count as "easy to see" given how dark it is.
+ * Rough but honest: in daylight only the Sun, Moon and Venus; in twilight the bright planets; in the dark, all to mag 6.
+ */
+export function nakedEyeLimit(d: Darkness): number {
+  return d === "day" ? -3.5 : d === "civil twilight" ? -1 : d === "nautical twilight" ? 1.5 : d === "astronomical twilight" ? 4.5 : 6;
+}

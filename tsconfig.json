@@ -13,5 +13,5 @@
     "skipLibCheck": true,
     "types": ["vite/client"]
   },
-  "include": ["src", "test", "spikes/**/*.ts"]
+  "include": ["src", "test", "dev", "spikes/**/*.ts"]
 }

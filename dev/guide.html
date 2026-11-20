@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Farside guide · dev harness</title>
+<style>
+  :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #0b0d12; color: #e8eaf0; }
+  body { max-width: 760px; margin: 32px auto; padding: 0 16px; }
+  form { display: flex; gap: 8px; } input { flex: 1; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid #2a2f3a; background: #12151c; color: inherit; }
+  button { font: inherit; padding: 10px 14px; border-radius: 10px; border: 1px solid #2a2f3a; background: #1b2030; color: inherit; cursor: pointer; }
+  .card { background: #12151c; border: 1px solid #222838; border-radius: 14px; padding: 14px 16px; margin: 14px 0; }
+  .answer { font-size: 18px; line-height: 1.45; }
+  .tags { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; color: #9aa3b5; }
+  .tag { padding: 2px 9px; border-radius: 99px; background: #1b2030; } .on_device { background: #1f3b2a; color: #b0f2a3; } .in_cloud { background: #1f2a4a; color: #a9b8ff; } .rules { background: #3a2a1a; color: #f5c38a; }
+  details pre { white-space: pre-wrap; font-size: 12px; color: #9aa3b5; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0; } .chips button { font-size: 13px; padding: 4px 10px; }
+</style>
+<h1>Farside guide</h1>
+<p id="status" class="tags"></p>
+<form id="f"><input id="q" placeholder="Ask about the sky…" autocomplete="off"><button>Ask</button></form>
+<div class="chips" id="chips"></div>
+<div id="out"></div>
+<script type="module" src="./guide.ts"></script>
+</html>
