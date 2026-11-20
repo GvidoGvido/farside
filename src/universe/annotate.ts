@@ -1,0 +1,149 @@
+// The annotation layer: the sky labelled the way an astrophotographer labels a photo. Planets, named stars,
+// constellation names, deep-sky objects with a pointer, satellites. Screen-space DOM text over the 3D sky:
+// crisp at any zoom, never overlapping (most important first), denser as you zoom in, and every label clickable.
+import * as THREE from 'three';
+import type { Data } from './data.js';
+import type { Sky, Candidate } from './sky.js';
+
+export type DsoEntry = { id: string; cat: string; name: string; type: string; ra: number; dec: number; mag: number | null; size: number | null; minor: number | null; pa: number | null; con: string; messier: number | null };
+export type AnnotationTarget =
+  | { kind: 'candidate'; cand: Candidate }
+  | { kind: 'dso'; dso: DsoEntry }
+  | { kind: 'constellation'; id: string; name: string };
+
+type Kind = 'planet' | 'moon' | 'sun' | 'star' | 'con' | 'dso' | 'sat';
+type Item = { id: string; kind: Kind; text: string; dir: THREE.Vector3; prio: number; mag: number; target: AnnotationTarget; dynamic?: () => THREE.Vector3 | null };
+
+const DEG = Math.PI / 180;
+/** IAU (Latin) constellation names, as on star charts and annotated astrophotos. The English name goes in the card. */
+export const LATIN: Record<string, string> = {"And": "Andromeda", "Ant": "Antlia", "Aps": "Apus", "Aqr": "Aquarius", "Aql": "Aquila", "Ara": "Ara", "Ari": "Aries", "Aur": "Auriga", "Boo": "Boötes", "Cae": "Caelum", "Cam": "Camelopardalis", "Cnc": "Cancer", "CVn": "Canes Venatici", "CMa": "Canis Major", "CMi": "Canis Minor", "Cap": "Capricornus", "Car": "Carina", "Cas": "Cassiopeia", "Cen": "Centaurus", "Cep": "Cepheus", "Cet": "Cetus", "Cha": "Chamaeleon", "Cir": "Circinus", "Col": "Columba", "Com": "Coma Berenices", "CrA": "Corona Australis", "CrB": "Corona Borealis", "Crv": "Corvus", "Crt": "Crater", "Cru": "Crux", "Cyg": "Cygnus", "Del": "Delphinus", "Dor": "Dorado", "Dra": "Draco", "Equ": "Equuleus", "Eri": "Eridanus", "For": "Fornax", "Gem": "Gemini", "Gru": "Grus", "Her": "Hercules", "Hor": "Horologium", "Hya": "Hydra", "Hyi": "Hydrus", "Ind": "Indus", "Lac": "Lacerta", "Leo": "Leo", "LMi": "Leo Minor", "Lep": "Lepus", "Lib": "Libra", "Lup": "Lupus", "Lyn": "Lynx", "Lyr": "Lyra", "Men": "Mensa", "Mic": "Microscopium", "Mon": "Monoceros", "Mus": "Musca", "Nor": "Norma", "Oct": "Octans", "Oph": "Ophiuchus", "Ori": "Orion", "Pav": "Pavo", "Peg": "Pegasus", "Per": "Perseus", "Phe": "Phoenix", "Pic": "Pictor", "Psc": "Pisces", "PsA": "Piscis Austrinus", "Pup": "Puppis", "Pyx": "Pyxis", "Ret": "Reticulum", "Sge": "Sagitta", "Sgr": "Sagittarius", "Sco": "Scorpius", "Scl": "Sculptor", "Sct": "Scutum", "Ser": "Serpens", "Sex": "Sextans", "Tau": "Taurus", "Tel": "Telescopium", "Tri": "Triangulum", "TrA": "Triangulum Australe", "Tuc": "Tucana", "UMa": "Ursa Major", "UMi": "Ursa Minor", "Vel": "Vela", "Vir": "Virgo", "Vol": "Volans", "Vul": "Vulpecula"};
+
+export class Annotator {
+  readonly el: HTMLDivElement;
+  private items: Item[] = [];
+  private pool = new Map<string, { el: HTMLDivElement; w: number; h: number }>();
+  private v = new THREE.Vector3();
+  private dso: DsoEntry[] = [];
+  enabled = true;
+  private frame = 0;
+  private blocked: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  /** Called when a label is clicked. */
+  onPick?: (t: AnnotationTarget) => void;
+
+  constructor(private data: Data, private sky: Sky) {
+    this.el = document.createElement('div');
+    this.el.id = 'annot';
+    document.body.appendChild(this.el);
+    this.el.addEventListener('click', (e) => {
+      const id = (e.target as HTMLElement).closest<HTMLElement>('[data-aid]')?.dataset.aid;
+      const it = id ? this.items.find((x) => x.id === id) : null;
+      if (it) { e.stopPropagation(); this.onPick?.(it.target); }
+    });
+    this.buildStatic();
+    fetch(`${import.meta.env.BASE_URL}data/dso-catalog.json`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) { this.dso = j.objects; this.buildDso(); } }).catch(() => { /* optional */ });
+    // Parallax's in-scene labels for bodies and deep-sky objects would double up with these
+    for (const b of sky.bodies) b.tag.visible = false;
+    sky.dsoGroup.children.forEach((c) => { if ((c as THREE.Sprite).isSprite) c.visible = false; });
+  }
+
+  private buildStatic() {
+    const { sky, data } = this;
+    // named stars: brightest first (the star buffer is sorted by magnitude)
+    for (const c of sky.cands) {
+      if (c.kind === 'star') {
+        const mag = sky.starMag[c.index];
+        if (mag > 7 || !/^[A-Z][a-z]/.test(c.name)) continue; // proper names only (Bayer-only stars get labels via their constellation)
+        this.items.push({ id: 's:' + c.index, kind: 'star', text: c.name, dir: c.dir, prio: 600 - mag * 60, mag, target: { kind: 'candidate', cand: c } });
+      } else if (c.kind === 'planet' || c.kind === 'moon' || c.kind === 'sun') {
+        this.items.push({ id: 'b:' + c.name, kind: c.kind === 'planet' ? 'planet' : c.kind, text: c.name, dir: c.dir, prio: c.kind === 'planet' ? 980 : 1000, mag: -5, target: { kind: 'candidate', cand: c } });
+      } else if (c.kind === 'satellite' && /^ISS|TIANGONG|CSS/i.test(c.sub || c.name)) {
+        this.items.push({ id: 'sat:' + c.index, kind: 'sat', text: /^ISS/i.test(c.sub || '') ? 'ISS' : c.name, dir: c.dir, prio: 990, mag: -2, target: { kind: 'candidate', cand: c } });
+      }
+    }
+    // constellation names, at the middle of their figure
+    for (const con of data.cons.cons) {
+      const idx = new Set(con.segs);
+      if (!idx.size) continue;
+      const m = new THREE.Vector3();
+      for (const i of idx) m.add(sky.starDirs[i]);
+      m.normalize();
+      this.items.push({ id: 'c:' + con.id, kind: 'con', text: LATIN[con.id] ?? con.name, dir: m, prio: 500, mag: 0, target: { kind: 'constellation', id: con.id, name: con.name } });
+    }
+  }
+
+  private buildDso() {
+    for (const o of this.dso) {
+      const ra = o.ra * DEG, de = o.dec * DEG;
+      const dir = new THREE.Vector3(Math.cos(de) * Math.cos(ra), Math.cos(de) * Math.sin(ra), Math.sin(de));
+      const label = o.messier ? (o.name ? `${o.id} ${o.name}` : o.id) : o.name || o.id;
+      const mag = o.mag ?? 9;
+      this.items.push({ id: 'd:' + o.cat, kind: 'dso', text: label, dir, prio: (o.messier ? 420 : 300) - mag * 20, mag, target: { kind: 'dso', dso: o } });
+    }
+    this.items.sort((a, b) => b.prio - a.prio);
+  }
+
+  private node(it: Item) {
+    let n = this.pool.get(it.id);
+    if (!n) {
+      const el = document.createElement('div');
+      el.className = 'a a-' + it.kind;
+      el.dataset.aid = it.id;
+      el.textContent = it.kind === 'dso' ? `‹ ${it.text}` : it.text;
+      this.el.appendChild(el);
+      n = { el, w: el.offsetWidth || it.text.length * 7 + 14, h: el.offsetHeight || 16 };
+      this.pool.set(it.id, n);
+    }
+    return n;
+  }
+
+  /**
+   * Places the labels for this frame. `skyM` takes sky (ICRF) directions to the scene; `fov` is the vertical field
+   * of view in degrees; `show` is false in 3D space or deep time, where Parallax's own labels apply.
+   */
+  update(cam: THREE.PerspectiveCamera, skyM: THREE.Matrix4, show: boolean, belowHorizon = false, eyeLimit = 5) {
+    if (!this.enabled || !show) { this.el.style.display = 'none'; return; }
+    this.el.style.display = '';
+    if (this.items.length && this.items[0].prio < this.items[this.items.length - 1].prio) this.items.sort((a, b) => b.prio - a.prio);
+    const W = innerWidth, H = innerHeight, fov = cam.fov;
+    // density: how faint a star or object still gets a label at this zoom
+    // everything the naked eye can see right now is named straight away; zooming in (or travelling) reveals what's
+    // fainter and farther. `eyeLimit` is the faintest magnitude visible tonight (it drops in twilight and moonlight).
+    const zoomGain = Math.max(0, Math.log2(70 / fov)) * 1.6;
+    const starLimit = THREE.MathUtils.clamp(eyeLimit + zoomGain, 1.5, 7);
+    const dsoLimit = THREE.MathUtils.clamp(eyeLimit + 0.5 + zoomGain * 1.4, 2, 11);
+    const showCon = fov > 12;
+    // the app's own controls (app bar, answer card, ask bar, layers) count as occupied: no label goes under them
+    if (++this.frame % 20 === 1) {
+      this.blocked = [...document.querySelectorAll<HTMLElement>('#appbar > *, .dock > *, #tools:not([hidden]), #overlay-ctl')]
+        .map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0)
+        .map((r) => ({ x0: r.left - 6, y0: r.top - 6, x1: r.right + 6, y1: r.bottom + 6 }));
+    }
+    const placed: { x0: number; y0: number; x1: number; y1: number }[] = [...this.blocked];
+    const hit = (x0: number, y0: number, x1: number, y1: number) => placed.some((r) => x0 < r.x1 && x1 > r.x0 && y0 < r.y1 && y1 > r.y0);
+    const camPos = cam.getWorldPosition(new THREE.Vector3());
+    const shown = new Set<string>();
+    for (const it of this.items) {
+      if (it.kind === 'star' && it.mag > starLimit) continue;
+      if (it.kind === 'dso' && it.mag > dsoLimit) continue;
+      if (it.kind === 'con' && !showCon) continue;
+      if ((it.kind === 'planet' || it.kind === 'sat' || it.kind === 'moon' || it.kind === 'sun') && 'cand' in it.target && !it.target.cand.visible) continue;
+      const d = this.v.copy(it.dir).transformDirection(skyM);
+      if (!belowHorizon && d.y < -0.005) continue;
+      const p = d.clone().multiplyScalar(500).add(camPos).project(cam);
+      if (p.z > 1 || p.x < -1.05 || p.x > 1.05 || p.y < -1.05 || p.y > 1.05) continue;
+      const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H;
+      const n = this.node(it);
+      // label sits to the right of the object (centred on constellations)
+      const ox = it.kind === 'con' ? -n.w / 2 : 9, oy = -n.h / 2;
+      const x0 = x + ox - 2, y0 = y + oy - 1, x1 = x0 + n.w + 4, y1 = y0 + n.h + 2;
+      const big = it.kind === 'planet' || it.kind === 'moon' || it.kind === 'sun';
+      if (big ? this.blocked.some((r) => x0 < r.x1 && x1 > r.x0 && y0 < r.y1 && y1 > r.y0) : hit(x0, y0, x1, y1)) continue;
+      placed.push({ x0, y0, x1, y1 });
+      n.el.style.transform = `translate3d(${(x + ox).toFixed(1)}px, ${(y + oy).toFixed(1)}px, 0)`;
+      // fade labels out near the horizon, where they'd sit on the ground
+      n.el.style.opacity = String(THREE.MathUtils.clamp((d.y + 0.01) * 18, 0.25, 1));
+      shown.add(it.id);
+    }
+    for (const [id, n] of this.pool) n.el.style.display = shown.has(id) ? '' : 'none';
+  }
+}

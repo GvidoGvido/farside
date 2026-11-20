@@ -110,3 +110,17 @@ body.phone #scene-container canvas { background: transparent !important; }
   .hint { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) { .card { animation: none; } .step.active .ind, .answer .caret { animation: none; } }
+
+/* ---------------------------------------------------------------- photo-style sky labels (src/universe/annotate.ts) */
+#annot { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
+body:not(.preview) #annot { display: none; }
+.a { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: auto; cursor: pointer; will-change: transform; padding: 1px 2px; border-radius: 4px;
+  text-shadow: 0 0 6px rgba(0, 0, 0, .95), 0 1px 2px rgba(0, 0, 0, .9); transition: opacity .25s, color .2s; }
+.a:hover { color: var(--amber) !important; }
+.a-planet, .a-moon, .a-sun { font: 600 13.5px 'Inter Tight', sans-serif; color: #fff; letter-spacing: .01em; }
+.a-star { font: 500 12px 'Inter Tight', sans-serif; color: rgba(244, 241, 234, .88); }
+.a-con { font: italic 400 17px 'Instrument Serif', serif; color: #5fd0e6; letter-spacing: .02em; opacity: .9; }
+.a-dso { font: 500 10.5px 'JetBrains Mono', monospace; color: #f2a86a; letter-spacing: .02em; }
+.a-sat { font: 600 11px 'JetBrains Mono', monospace; color: #9effd6; letter-spacing: .1em; }
+body.ar .a-con { font-size: 19px; }
+@media (max-width: 760px) { .a-star { font-size: 11px; } .a-con { font-size: 15px; } .a-dso { font-size: 10px; } }

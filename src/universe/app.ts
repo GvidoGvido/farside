@@ -1,5 +1,7 @@
 // PARALLAX runtime: alignment, gaze targeting, contours, inspect, hands + desktop input.
 import * as THREE from 'three';
+import { Annotator, type AnnotationTarget } from './annotate.js';
+import { darkness, nakedEyeLimit } from '../engine/sky';
 import { createSystem, VisibilityState, type World } from '@iwsdk/core';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
@@ -37,6 +39,9 @@ const SGR_DIR = (() => { const o = DSOS.find((x) => x.id === 'SgrA')!; return ne
 
 export class ParallaxSystem extends createSystem({}) {
   private sky!: Sky;
+  /** Farside: the photo-style label layer over the sky (screen space). */
+  annot!: Annotator;
+  private eyeLimit = 5; private eyeT = -99;
   private sats: Sat[] = [];
   private yaw = 0;
   private aligned = false;
@@ -130,6 +135,12 @@ export class ParallaxSystem extends createSystem({}) {
     world.renderer.shadowMap.enabled = !isPhone(); world.renderer.shadowMap.type = THREE.PCFSoftShadowMap; // only the spacecraft models cast shadows
     this.sky = buildSky(data, tex, px);
     world.scene.add(this.sky.sky, this.sky.local, this.hud, this.dock, this.epoch.hud);
+    this.annot = new Annotator(data, this.sky);
+    this.annot.onPick = (t: AnnotationTarget) => {
+      // stars, planets, the Moon and satellites open in the universe as well; everything gets a Farside card
+      if (t.kind === 'candidate') this.openName(t.cand.name);
+      window.dispatchEvent(new CustomEvent('farside:inspect', { detail: t }));
+    };
     // ambience
     this.mw = milkyWay(ctx.tex.milkyway); this.sky.sky.add(this.mw.mesh);
     this.mwVol = isPhone() ? milkyWayVolume(ctx.tex.milkyway, 12000, 1800) : milkyWayVolume(ctx.tex.milkyway); this.sky.sky.add(this.mwVol.pts, this.mwVol.dust);
@@ -425,6 +436,14 @@ export class ParallaxSystem extends createSystem({}) {
     }
     this.sky.setYears(this.epoch.years);
     this.sky.update(d, obs, this.skyM, this.yaw, this.anchor, cam, this.sats, this.deep, time);
+    {
+      // Farside labels in the sky view; Parallax's own in 3D space and deep time
+      const labelled = this.unfold < 0.05 && this.epoch.years === 0;
+      for (const b of this.sky.bodies) b.tag.visible = !labelled;
+      // how faint the eye can see right now (twilight, night), from Farside's sky engine; refreshed every few seconds
+      if (this.t - this.eyeT > 3) { this.eyeT = this.t; this.eyeLimit = nakedEyeLimit(darkness(d, { lat: ctx.obs.lat, lon: ctx.obs.lon, elevationM: 0 }).state); }
+      this.annot.update(cam, this.skyM, labelled && !this.inspect, !this.groundOn, this.eyeLimit);
+    }
     const sunNow = this.sky.bodies.find((b) => b.name === 'Sun')?.state; if (sunNow) this.small.update(d, obs, sunNow.geo, time, this.sky.place);
     if (this.epoch.years !== 0) this.small.group.visible = false; // comets, like planets, are for tonight
     this.sky.setPresent(this.epoch.years === 0);
@@ -865,14 +884,15 @@ export class ParallaxSystem extends createSystem({}) {
   /** First-run guide: each step waits until you have actually done it. */
   private setTut(n: number) {
     this.tut = n; this.tutT = this.t;
+    // Farside is an app: the guide speaks about dragging, clicking and tapping (phone lines come from the recorded phone set)
+    const tap = this.phone ? 'Tap' : 'Click';
     const steps: [string, string, string][] = [
-      ['Look at a bright star or planet', 'it locks on by itself — no buttons', 'Look at a bright star or a planet. It locks on by itself.'],
-      [this.phone ? 'Tap to open it' : 'Pinch to open it', 'thumb and index finger, anywhere', this.phone ? 'Now tap to open it.' : 'Now pinch your thumb and finger together to open it.'],
-      [this.phone ? 'Drag to spin it' : 'Pinch and drag to spin it', 'a quick pinch closes it again', 'Pinch and drag to spin it around. A quick pinch closes it.'],
-      [this.phone ? 'Tap to close' : 'Quick pinch to close', '', ''],
-      [this.phone ? 'Tools are at the bottom' : 'Glance down, reach for your tools', 'or look at the handle and pinch', 'Glance down at your lap for tools. Try the time-lapse.'],
+      [this.phone ? 'Point at a bright star or planet' : 'Drag a bright star or planet to the middle', 'it locks on by itself', 'Look at a bright star or a planet. It locks on by itself.'],
+      [`${tap} to open it`, this.phone ? 'anywhere on the screen' : 'anywhere in the sky', this.phone ? 'Now tap to open it.' : ''],
+      ['Drag to spin it', `${tap.toLowerCase()} again to close it`, this.phone ? 'Drag to spin it around. Tap to close it.' : ''],
+      [`${tap} to close`, '', ''],
+      ['Ask anything below', 'or open Layers for deep sky, first light and deep time', ''],
     ];
-    if (n >= steps.length) { this.say(''); this.tut = -1; try { localStorage.setItem('px-tut', 'done'); } catch { /* ignore */ } this.revealAt = this.t + 2.5; return; }
     const [a, b, v] = steps[n]; this.say(a, b); if (v) narrator.hint(`line:tut-${n}${this.phone && n !== 0 ? '-phone' : ''}`); // waits for any reading to finish
   }
   private tickTutorial() {
