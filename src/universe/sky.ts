@@ -556,7 +556,9 @@ export function buildSky(data: Data, tex: Record<string, THREE.Texture>, px: num
     bodyPts.visible = satPts.visible = p; for (const b of bodies) b.group.visible = p; if (!p) { earthG.visible = false; earthCand.visible = false; orbits.visible = false; } if (!p) issTag.visible = false;
   }
   let farFade = 1;
-  return { sky, local, update, setUnfold, setYears, setPresent, get years() { return years; }, setLens, setFarFade(f: number) { farFade = f; figures.visible = f > 0.01; }, nearGroup, cands, earth: earthG, get helio() { return helio; }, place: placeSolar, satLocal: (i: number, out: THREE.Vector3) => out.set(sp[i * 3], sp[i * 3 + 1], sp[i * 3 + 2]), starDirs: dirs, starPos: spos, starMag: mag, bodies, starMat, figures, exo, dsoGroup, satPts };
+  /** Farside: show or hide the horizon line (the countryside draws the horizon on screen). */
+  const setRing = (on: boolean) => { ring.visible = on; };
+  return { sky, local, setRing, update, setUnfold, setYears, setPresent, get years() { return years; }, setLens, setFarFade(f: number) { farFade = f; figures.visible = f > 0.01; }, nearGroup, cands, earth: earthG, get helio() { return helio; }, place: placeSolar, satLocal: (i: number, out: THREE.Vector3) => out.set(sp[i * 3], sp[i * 3 + 1], sp[i * 3 + 2]), starDirs: dirs, starPos: spos, starMag: mag, bodies, starMat, figures, exo, dsoGroup, satPts };
 }
 export type Sky = ReturnType<typeof buildSky>;
 export const lyOf = (data: Data, i: number) => Math.hypot(data.stars[i * 5], data.stars[i * 5 + 1], data.stars[i * 5 + 2]) * PC_TO_LY;

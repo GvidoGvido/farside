@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { Annotator, type AnnotationTarget } from './annotate.js';
 import { darkness, nakedEyeLimit } from '../engine/sky';
+import { landscape } from './landscape.js';
 import { createSystem, VisibilityState, type World } from '@iwsdk/core';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
@@ -41,7 +42,8 @@ export class ParallaxSystem extends createSystem({}) {
   private sky!: Sky;
   /** Farside: the photo-style label layer over the sky (screen space). */
   annot!: Annotator;
-  private eyeLimit = 5; private eyeT = -99;
+  private eyeLimit = 5; private eyeT = -99; private sunAltNow = -30;
+  private land = landscape();
   private sats: Sat[] = [];
   private yaw = 0;
   private aligned = false;
@@ -167,7 +169,8 @@ export class ParallaxSystem extends createSystem({}) {
       fragmentShader: 'uniform float uK; uniform float uErase; varying float vY; void main(){ float a = uK * smoothstep(0.035, -0.08, vY); gl_FragColor = vec4(mix(vec3(0.012, 0.016, 0.024), vec3(0.0), uErase), a); }',
     }));
     this.ground.renderOrder = 45; this.ground.frustumCulled = false; world.scene.add(this.ground);
-    try { this.groundOn = localStorage.getItem('px-ground') === 'on'; } catch { /* storage blocked */ }
+    // Farside: solid ground by default; see-through Earth is a layer
+    try { this.groundOn = localStorage.getItem('px-ground') !== 'off'; } catch { /* storage blocked */ }
     world.scene.add(this.shells.group);
     this.small = buildSmall(ctx.data.small); this.sky.sky.add(this.small.group); this.sky.cands.push(...this.small.cands);
     // the far reaches: where the measured stars run out (95% of the catalogue lies inside this, in the 3D map)
@@ -177,6 +180,7 @@ export class ParallaxSystem extends createSystem({}) {
       this.eggCands = EGGS.map((e, i) => ({ kind: 'artifact' as const, name: e.title, dir: new THREE.Vector3(0, 0, 1), weight: 3, index: i, visible: false }));
       this.sky.cands.push(...this.eggCands); }
     this.glowFx = airglow(); this.sky.local.add(this.glowFx.mesh);
+    this.sky.local.add(this.land.group); // Farside: the countryside horizon (screen only; AR shows the real one)
     this.shock = shockwave(); this.hud.add(this.shock.mesh);
     this.sats = loadSats(data.tle);
     this.buildHud();
@@ -441,7 +445,7 @@ export class ParallaxSystem extends createSystem({}) {
       const labelled = this.unfold < 0.05 && this.epoch.years === 0;
       for (const b of this.sky.bodies) b.tag.visible = !labelled;
       // how faint the eye can see right now (twilight, night), from Farside's sky engine; refreshed every few seconds
-      if (this.t - this.eyeT > 3) { this.eyeT = this.t; this.eyeLimit = nakedEyeLimit(darkness(d, { lat: ctx.obs.lat, lon: ctx.obs.lon, elevationM: 0 }).state); }
+      if (this.t - this.eyeT > 3) { this.eyeT = this.t; const dk = darkness(d, { lat: ctx.obs.lat, lon: ctx.obs.lon, elevationM: 0 }); this.eyeLimit = nakedEyeLimit(dk.state); this.sunAltNow = dk.sunAlt; }
       this.annot.update(cam, this.skyM, labelled && !this.inspect, !this.groundOn, this.eyeLimit);
     }
     const sunNow = this.sky.bodies.find((b) => b.name === 'Sun')?.state; if (sunNow) this.small.update(d, obs, sunNow.geo, time, this.sky.place);
@@ -1044,6 +1048,9 @@ export class ParallaxSystem extends createSystem({}) {
     if (this.dustFx.pts.position.distanceTo(this.head) > 2.5) this.dustFx.pts.position.copy(this.head);
     this.glowFx.mat.uniforms.uTime.value = t; this.glowFx.mat.uniforms.uI.value = (ar ? 0.6 : 1) * (1 - this.unfold);
     this.sky.local.visible = this.unfold < 0.4; // in 3D space there is no horizon to stand on
+    this.land.group.visible = !ar && this.groundOn && this.unfold < 0.3; this.land.update(this.sunAltNow, t);
+    // with the countryside as the horizon, Parallax's horizon line would cut through the trees (its ticks stay)
+    this.sky.setRing?.(!this.land.group.visible);
     // room dimmer (mixed reality and phone): deeper in 3D space, where you are meant to be out among the stars
     { const want = ctx.world.session ? Math.max(this.roomDim, 0.88 * this.unfold) : 0; // phones dim the camera image itself (index.ts)
       this.veilNow += (want - this.veilNow) * 0.06; const vm = this.veil.material as THREE.MeshBasicMaterial; vm.opacity = this.veilNow;
@@ -1624,7 +1631,8 @@ export class ParallaxSystem extends createSystem({}) {
   private bindDesktop() {
     const el = ctx.world.renderer.domElement;
     let down: { x: number; y: number; yaw: number; pitch: number; t: number } | null = null;
-    let yaw = 0, pitch = 0.35;
+    // a landscape frame: the horizon in the lower third, sky above (Farside), rather than looking steeply up
+    let yaw = 0, pitch = 0.2;
     const cam = ctx.world.camera;
     const apply = () => { if (ctx.world.session || this.phone) return; cam.rotation.set(pitch, yaw, 0, 'YXZ'); };
     apply();
