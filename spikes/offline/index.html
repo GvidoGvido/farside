@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline AI test</title>
+<style>
+  :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; }
+  body { max-width: 720px; margin: 40px auto; padding: 0 16px; }
+  button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #8884; cursor: pointer; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+  .pill { padding: 2px 10px; border-radius: 99px; background: #8882; }
+  .ok { background: #3e9a3a33; } .bad { background: #b0002033; }
+  pre { white-space: pre-wrap; background: #8881; padding: 12px; border-radius: 8px; min-height: 4em; }
+  progress { width: 220px; }
+</style>
+<h1>Offline AI test</h1>
+<p>Checks that the on-device model (Gemini Nano, through Firebase AI Logic) keeps answering with no internet.</p>
+<div class="row">Model: <span id="avail" class="pill">checking…</span> Network: <span id="net" class="pill"></span></div>
+<h2>1. Download the model (once)</h2>
+<div class="row"><button id="dl">Download model</button><progress id="prog" max="1" value="0" hidden></progress><span id="pct"></span></div>
+<h2>2. Ask, then turn Wi-Fi off and ask again</h2>
+<div class="row"><button id="ask">Ask a test question</button></div>
+<pre id="out"></pre>
+<script type="module" src="./main.ts"></script>
+</html>
