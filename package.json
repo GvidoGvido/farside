@@ -6,14 +6,19 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "fixtures": "node tools/fetch-jpl-fixtures.mjs"
   },
   "dependencies": {
+    "astronomy-engine": "2.1.19",
     "firebase": "13.2.0"
   },
   "devDependencies": {
     "firebase-tools": "14.24.0",
     "typescript": "5.9.3",
-    "vite": "7.1.4"
+    "vite": "7.1.4",
+    "vitest": "3.2.4"
   }
 }
