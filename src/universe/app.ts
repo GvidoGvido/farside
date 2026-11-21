@@ -61,6 +61,9 @@ export class ParallaxSystem extends createSystem({}) {
   private phase: 'align' | 'explore' = 'align';
   private deep = false;
   private timeOffset = 0; // ms
+  /** Show stars and planets through the clouds (a Layers switch); off = clouds hide them, as in the real sky. */
+  seeThrough = (() => { try { return localStorage.getItem('fs-through') === 'on'; } catch { return false; } })();
+  toggleSeeThrough() { this.seeThrough = !this.seeThrough; try { localStorage.setItem('fs-through', this.seeThrough ? 'on' : 'off'); } catch { /* ignore */ } this.flash(this.seeThrough ? 'Stars shown through clouds' : 'Clouds hide the stars'); return this.seeThrough; }
   private skyM = new THREE.Matrix4();
   private skyInv = new THREE.Matrix4();
   private head = new THREE.Vector3();
@@ -293,7 +296,7 @@ export class ParallaxSystem extends createSystem({}) {
     this.wx.mesh.visible = show;
     if (!show) return;
     const d = this.now();
-    if (t - this.wxT > (this.lapse ? 0.2 : 10)) { this.wxT = t; this.wx.setTime(d); this.labelClouds(this.wx.forecast!, d); }
+    if (t - this.wxT > (this.lapse ? 0.2 : 10)) { this.wxT = t; this.wx.setTime(d); this.labelClouds(this.wx.forecast!, d); this.bdWeather(d); }
     const sl = this.lightsLocal(t);
     this.wx.update(this.sunAltNow, sl.sun, sl.moon, this.moonLit, ar ? 0.75 : 1, THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1));
   }
@@ -313,9 +316,11 @@ export class ParallaxSystem extends createSystem({}) {
     const cam = ctx.world.camera as THREE.PerspectiveCamera;
     const visible = !this.phone && this.groundOn && this.unfold < 0.3 && this.epoch.years === 0;
     const camLocal = this.sky.local.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(cam.getWorldQuaternion(new THREE.Quaternion()));
-    this.bd.update({ visible, camLocal, fov: cam.fov, aspect: cam.aspect, date: this.now(), moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), up: this.ascentM });
+    this.bd.update({ visible, camLocal, fov: cam.fov, aspect: cam.aspect, date: this.now(), moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), up: this.ascentM, timeScale: this.lapse ? (LAPSE_HOURS * 3600) / LAPSE_SECONDS : 1, seeThrough: this.seeThrough, clouds: this.wxOn });
     // the backdrop replaces the photo ground, the old clouds and the airglow while it is on
     const on = this.bd.quad.visible;
+    // the bright sky hides the stars: none by day, the brightest first through twilight
+    { const a = this.sunAltNow; this.sky.setDayLimit(on ? (a >= -1 ? -2 : a > -6 ? -2 + (-1 - a) * 0.8 : a > -12 ? 2 + (-6 - a) * 0.45 : 9) : 9); }
     this.land.show(!on);
     if (on) { this.wx.mesh.visible = false; this.glowFx.mesh.visible = false; } else this.glowFx.mesh.visible = true;
   }
@@ -356,11 +361,18 @@ export class ParallaxSystem extends createSystem({}) {
     });
     this.annot.setClouds(list);
   }
+  /** The forecast hour now (or at the time-lapse's moment) for the backdrop's clouds. */
+  private bdWeather(d: Date) {
+    const f = this.wx.forecast; if (!this.bd) return;
+    if (!f) { this.bd.setWeather(null); return; }
+    const h = f.hours[0][hourAt(f, d).i];
+    this.bd.setWeather({ low: h.low, mid: h.mid, high: h.high, lowBaseKm: lowBaseKm(h), cape: h.cape, z700: h.z700, z300: h.z300, visibilityM: h.visibilityM, windKmh: h.wind850.kmh, windFrom: h.wind850.from });
+  }
   /** Uses a forecast for the clouds, their labels and the guide (also a test hook). */
   useForecast(f: Forecast | null) {
     this.wx.setForecast(f, this.now()); this.cloudHour = -1; this.wxT = -99;
     if (f) { const h = f.hours[0][hourAt(f, this.now()).i]; this.land.setGround(h.snowDepth ?? 0, h.t); this.visKm = (h.visibilityM || 30000) / 1000;
-      this.bd?.setWeather({ low: h.low, mid: h.mid, high: h.high, lowBaseKm: lowBaseKm(h), cape: h.cape, z700: h.z700, z300: h.z300, visibilityM: h.visibilityM, windKmh: h.wind850.kmh, windFrom: h.wind850.from }); }
+      this.bdWeather(this.now()); }
     else this.bd?.setWeather(null);
     window.dispatchEvent(new CustomEvent('farside:weather', { detail: f }));
   }
@@ -571,7 +583,7 @@ export class ParallaxSystem extends createSystem({}) {
       const labelled = this.unfold < 0.05 && this.epoch.years === 0;
       for (const b of this.sky.bodies) b.tag.visible = !labelled;
       // how faint the eye can see right now (twilight, night), from Farside's sky engine; refreshed every few seconds
-      if (this.t - this.eyeT > 3) { this.eyeT = this.t; const dk = darkness(d, { lat: ctx.obs.lat, lon: ctx.obs.lon, elevationM: 0 }); this.eyeLimit = nakedEyeLimit(dk.state); this.sunAltNow = dk.sunAlt; }
+      if (this.t - this.eyeT > (this.lapse ? 0.1 : 3)) { this.eyeT = this.t; const dk = darkness(d, { lat: ctx.obs.lat, lon: ctx.obs.lon, elevationM: 0 }); this.eyeLimit = nakedEyeLimit(dk.state); this.sunAltNow = dk.sunAlt; }
       this.annotInv.copy(this.sky.local.matrixWorld).invert();
       this.annot.update(cam, this.skyM, labelled && !this.inspect, !this.groundOn, this.eyeLimit, this.sky.local.matrixWorld);
     }
@@ -1827,11 +1839,14 @@ export class ParallaxSystem extends createSystem({}) {
       down = null;
     });
     el.addEventListener('wheel', (e) => { if (this.epoch.active) { this.epoch.pushU(-e.deltaY * 0.00035); return; } if (!this.inspect && this.unfold > 0.5) { this.uniScale = THREE.MathUtils.clamp(this.uniScale * (e.deltaY < 0 ? 1.08 : 0.93), 0.25, 8); return; } if (this.inspect) { this.inspect.zoom = THREE.MathUtils.clamp(this.inspect.zoom * (e.deltaY < 0 ? 1.08 : 0.93), 0.5, 2.4); this.zoomUsed(); } else { cam.fov = THREE.MathUtils.clamp(cam.fov * (e.deltaY < 0 ? 0.9 : 1.1), 12, 90); cam.updateProjectionMatrix(); } }, { passive: true });
+    // shortcuts never fire while you are typing (the AI box, a place search, any field)
+    const typing = (e: KeyboardEvent) => { const t = e.target as HTMLElement | null; return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) || e.metaKey || e.ctrlKey || e.altKey; };
     window.addEventListener('keydown', (e) => {
+      if (typing(e)) return;
       // in XR the emulator drives hands and head with W A S D R Q E X Z, arrows, / and Enter: only keys it leaves free work there
       if (ctx.world.session) { if (e.key === 'f') this.flyKey = true; if (e.key === ',') this.epochKey = -1; if (e.key === '.') this.epochKey = 1; return; }
       if (e.key === 'd') this.pressDock('deep'); if (e.key === 'z') this.pressDock('space'); if (e.key === 'a') this.pressDock('align'); if (e.key === 't') this.pressDock('time'); if (e.key === 'v') this.pressDock('voice'); if (e.key === 'h' || e.key === '?') this.pressDock('help'); if (e.key === 'n') this.pressDock('now'); if (e.key === 'Escape') this.closeInspect(); if (e.key === ' ') this.clickQueued = true; if (e.key === 'm') this.meteors.spawnNow(this.t, this.sky.sky); if (e.key === 'c') this.pressDock('cmb'); if (e.key === 'p') this.jumpToPass(); if (e.key === 'f') this.flyKey = true; if (e.key === 'y') this.pressDock('epoch'); if (e.key === ',') this.epochKey = -1; if (e.key === '.') this.epochKey = 1; });
-    window.addEventListener('keyup', (e) => { if (e.key === 'f') this.flyKey = false; if (e.key === ',' || e.key === '.') this.epochKey = 0; });
+    window.addEventListener('keyup', (e) => { if (typing(e)) return; if (e.key === 'f') this.flyKey = false; if (e.key === ',' || e.key === '.') this.epochKey = 0; });
   }
 }
 /**

@@ -18,6 +18,7 @@ const TZ: Record<string, [number, number, string]> = {
   'Australia/Sydney': [-33.87, 151.21, 'Sydney'], 'Australia/Melbourne': [-37.81, 144.96, 'Melbourne'], 'Pacific/Auckland': [-36.85, 174.76, 'Auckland'], 'Africa/Johannesburg': [-26.2, 28.05, 'Johannesburg'], 'Africa/Cairo': [30.04, 31.24, 'Cairo'], 'Africa/Lagos': [6.52, 3.38, 'Lagos'],
 };
 function guessObserver(): Observer {
+  try { const p = JSON.parse(localStorage.getItem('fs-place') || 'null'); if (p && isFinite(p.lat) && isFinite(p.lon)) return { lat: p.lat, lon: p.lon, label: p.label, source: 'saved' }; } catch { /* none */ }
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const hit = TZ[tz];
   if (hit) return { lat: hit[0], lon: hit[1], label: `${hit[2]} (from your timezone)`, source: 'timezone' };
@@ -58,12 +59,33 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
 (async () => {
   // start immediately from the timezone; upgrade to GPS in the background if the user allows it
   const obs: Observer = guessObserver();
-  meta.innerHTML = `observer <b>${obs.label}</b> · loading…`;
-  gps().then((g) => { if (g) { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
+  meta.innerHTML = `observer <b id="obs" title="Change place">${obs.label}</b> · loading…`;
+  // a place you set by name wins over GPS; otherwise GPS replaces the timezone guess when the browser allows it
+  if ((obs as { source?: string }).source !== 'saved') gps().then((g) => { if (g) { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
+  // click the place to change it: searched by name (Open-Meteo geocoding, only what you type is sent) and remembered
+  document.addEventListener('click', (e) => {
+    const el = (e.target as HTMLElement).closest('#obs') as HTMLElement | null; if (!el || el.querySelector('input')) return;
+    const inp = document.createElement('input'); inp.placeholder = 'Town or city'; inp.className = 'obs-input'; el.textContent = ''; el.append(inp); inp.focus();
+    const done = (label: string) => { el.textContent = label; };
+    inp.addEventListener('keydown', async (k) => {
+      if (k.key === 'Escape') return done(obs.label);
+      if (k.key !== 'Enter' || !inp.value.trim()) return;
+      try {
+        const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=${encodeURIComponent(inp.value.trim())}`);
+        const hit = (await r.json()).results?.[0];
+        if (!hit) { inp.value = ''; inp.placeholder = 'Not found, try again'; return; }
+        const label = [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(', ');
+        Object.assign(obs, { lat: hit.latitude, lon: hit.longitude, label, source: 'saved' });
+        try { localStorage.setItem('fs-place', JSON.stringify({ lat: hit.latitude, lon: hit.longitude, label })); } catch { /* blocked */ }
+        done(label);
+      } catch { inp.placeholder = 'Offline, try later'; }
+    });
+    inp.addEventListener('blur', () => setTimeout(() => { if (el.contains(inp)) done(obs.label); }, 200));
+  });
   const tl = new THREE.TextureLoader();
   const T = (f: string) => new Promise<THREE.Texture>((res) => tl.load(`${import.meta.env.BASE_URL}tex/${f}`, (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; res(t); }, undefined, () => res(new THREE.Texture())));
   const [data, , tex] = await Promise.all([
-    loadData((l) => { meta.innerHTML = `observer <b>${obs.label}</b><br>loading ${l}…`; }),
+    loadData((l) => { meta.innerHTML = `observer <b id="obs" title="Change place">${obs.label}</b><br>loading ${l}…`; }),
     fontsReady(),
     Promise.all(['moon', 'sun', 'mercury', 'venus_atmosphere', 'mars', 'jupiter', 'saturn', 'saturn_ring_alpha', 'uranus', 'neptune', 'earth_daymap'].map((n) => T(`2k_${n}.${n === 'saturn_ring_alpha' ? 'png' : 'jpg'}`)).concat([T('milkyway.jpg')]))
       .then(([moon, sun, mercury, venus, mars, jupiter, saturn, saturn_ring, uranus, neptune, earth, milkyway]) => ({ moon, sun, mercury, venus, mars, jupiter, saturn, saturn_ring, uranus, neptune, earth, milkyway })),
@@ -78,7 +100,7 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   world.registerSystem(ParallaxSystem);
   world.visibilityState.subscribe((v) => { world.scene.background = v === 'non-immersive' ? new THREE.Color(0x030406) : null; });
 
-  meta.innerHTML = `observer <b id="obs">${obs.label}</b><br><b>${data.meta.count.toLocaleString('en-US')}</b> stars · <b>${data.exo.planets.toLocaleString('en-US')}</b> exoplanets · <b>${data.tle.sats.length}</b> satellites · ephemeris ${data.eph.fetched.slice(0, 10)}<br>HYG v4.1 · NASA Exoplanet Archive · JPL Horizons · CelesTrak · CMB map ESA/Planck Collaboration · ground photo Poly Haven (CC0)`;
+  meta.innerHTML = `observer <b id="obs" title="Change place">${obs.label}</b><br><b>${data.meta.count.toLocaleString('en-US')}</b> stars · <b>${data.exo.planets.toLocaleString('en-US')}</b> exoplanets · <b>${data.tle.sats.length}</b> satellites · ephemeris ${data.eph.fetched.slice(0, 10)}<br>HYG v4.1 · NASA Exoplanet Archive · JPL Horizons · CelesTrak · CMB map ESA/Planck Collaboration · ground photo Poly Haven (CC0)`;
   const enter = $('enter') as HTMLButtonElement;
   enter.disabled = false;
   ($('preview') as HTMLButtonElement).disabled = false;
@@ -97,6 +119,23 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   const open = async (ar: boolean) => {
     sfx.unlock();
     if (ar && !(await startAR())) return;
+    // on screen: wait for your surroundings to be built (tiles in view, the street found) before handing over
+    if (!ar) {
+      const veil = document.createElement('div'); veil.id = 'building';
+      veil.innerHTML = '<div><b>Building your surroundings</b><span>Your place in 3D, the sky and clouds over it</span><i><em></em></i></div>';
+      document.body.append(veil);
+      const bar = veil.querySelector('em') as HTMLElement, t0 = performance.now();
+      await new Promise<void>((res) => {
+        const tick = () => {
+          const bd = (window as unknown as { __bd?: { progress: number } }).__bd, p = bd ? bd.progress : 0.02;
+          bar.style.width = `${Math.round(Math.max(p, Math.min(0.3, (performance.now() - t0) / 20000)) * 100)}%`;
+          if (p >= 0.92 || performance.now() - t0 > 30000) { setTimeout(res, 600); return; }
+          requestAnimationFrame(tick);
+        };
+        tick();
+      });
+      veil.classList.add('done'); setTimeout(() => veil.remove(), 1400);
+    }
     document.body.classList.add('preview');
     if (ar) document.body.classList.add('ar');
     if (!shellReady) { shellReady = true; initShell({ obs, phone, startAR, data }); }
@@ -114,9 +153,11 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   try { const v = localStorage.getItem('px-room'); if (v != null) rd.value = v; } catch { /* ignore */ }
   rd.oninput = () => setRd(+rd.value); setTimeout(() => setRd(+rd.value), 500);
   $('preview').onclick = () => open(false);
+  setTimeout(() => { const px = (window as unknown as { __px?: { seeThrough: boolean } }).__px; document.querySelector('#tools [data-id="through"]')?.classList.toggle('on', !!px?.seeThrough); }, 1500);
   document.querySelectorAll<HTMLButtonElement>('#tools button').forEach((b) => (b.onclick = () => {
-    const px = (window as unknown as { __px: { pressDock(id: string): void; toggleClouds(): boolean } }).__px;
+    const px = (window as unknown as { __px: { pressDock(id: string): void; toggleClouds(): boolean; toggleSeeThrough(): boolean; seeThrough: boolean } }).__px;
     if (b.dataset.id === 'clouds') { b.classList.toggle('on', px.toggleClouds()); return; } // Farside layers
+    if (b.dataset.id === 'through') { b.classList.toggle('on', px.toggleSeeThrough()); return; }
     px.pressDock(b.dataset.id!);
   }));
 })().catch((e) => { console.error(e); fail(e?.message || String(e)); });

@@ -11,7 +11,7 @@ export const LIGHT_KM_S = 299792.458;
 export const EARTH_R_KM = 6378.137;
 export const PC_TO_LY = 3.261563777;
 
-export type Observer = { lat: number; lon: number; label: string; source: 'gps' | 'timezone' | 'default' };
+export type Observer = { lat: number; lon: number; label: string; source: 'gps' | 'timezone' | 'default' | 'saved' };
 
 export const julian = (d: Date) => d.getTime() / 86400000 + 2440587.5;
 /** Greenwich mean sidereal time, radians. */

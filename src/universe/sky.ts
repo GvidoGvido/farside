@@ -379,16 +379,16 @@ export function buildSky(data: Data, tex: Record<string, THREE.Texture>, px: num
 
   // ---------------- per-frame update
   const tmp = new THREE.Vector3(), up = new THREE.Vector3(), headInv = new THREE.Matrix4();
-  let satT = 0;
+  let satT = 0, dayLimit = 9; // faintest star the sky's brightness allows (daylight and twilight hide them)
   function update(d: Date, obs: Observer, skyM: THREE.Matrix4, yaw: number, head: THREE.Vector3, camera: THREE.Camera, satRecs: Sat[], deep: boolean, t: number) {
     sky.matrix.copy(skyM).premultiply(new THREE.Matrix4().makeTranslation(head.x, head.y, head.z));
     sky.matrixWorldNeedsUpdate = true;
     local.position.copy(head); local.rotation.set(0, yaw, 0);
     for (const m of [starMat, bodyMat, satMat, exMat]) { m.uniforms.uHeadY.value = head.y; m.uniforms.uTime.value = t; }
-    starMat.uniforms.uLimit.value = deep ? 8.0 : 5.6;
+    starMat.uniforms.uLimit.value = deep ? 8.0 : Math.min(5.6, dayLimit);
     exMat.uniforms.uLimit.value = deep ? 9 : -9;
     for (const c of exoCands) c.visible = deep;
-    lineMat.opacity = ((deep ? 0.1 : 0.06) + unfold * 0.14) * farFade * (years !== 0 ? 2.6 : 1); lineGlow.opacity = 0; // faint guide only; the glow belongs to the traced figure
+    lineMat.opacity = ((deep ? 0.1 : 0.06) + unfold * 0.14) * farFade * (years !== 0 ? 2.6 : 1) * (deep ? 1 : THREE.MathUtils.clamp((dayLimit + 1) / 4, 0, 1)); lineGlow.opacity = 0; // faint guide only; the glow belongs to the traced figure
     lineMat.resolution.set(innerWidth, innerHeight); lineGlow.resolution.set(innerWidth, innerHeight); ghostMat.resolution.set(innerWidth, innerHeight); trailMat.resolution.set(innerWidth, innerHeight); trailGlow.resolution.set(innerWidth, innerHeight);
 
     // bodies
@@ -558,7 +558,7 @@ export function buildSky(data: Data, tex: Record<string, THREE.Texture>, px: num
   let farFade = 1;
   /** Farside: show or hide the horizon line (the countryside draws the horizon on screen). */
   const setRing = (on: boolean) => { ring.visible = on; ticks.visible = on; };
-  return { sky, local, setRing, update, setUnfold, setYears, setPresent, get years() { return years; }, setLens, setFarFade(f: number) { farFade = f; figures.visible = f > 0.01; }, nearGroup, cands, earth: earthG, get helio() { return helio; }, place: placeSolar, satLocal: (i: number, out: THREE.Vector3) => out.set(sp[i * 3], sp[i * 3 + 1], sp[i * 3 + 2]), starDirs: dirs, starPos: spos, starMag: mag, bodies, starMat, figures, exo, dsoGroup, satPts };
+  return { sky, local, setRing, update, setDayLimit(m: number) { dayLimit = m; }, setUnfold, setYears, setPresent, get years() { return years; }, setLens, setFarFade(f: number) { farFade = f; figures.visible = f > 0.01; }, nearGroup, cands, earth: earthG, get helio() { return helio; }, place: placeSolar, satLocal: (i: number, out: THREE.Vector3) => out.set(sp[i * 3], sp[i * 3 + 1], sp[i * 3 + 2]), starDirs: dirs, starPos: spos, starMag: mag, bodies, starMat, figures, exo, dsoGroup, satPts };
 }
 export type Sky = ReturnType<typeof buildSky>;
 export const lyOf = (data: Data, i: number) => Math.hypot(data.stars[i * 5], data.stars[i * 5 + 1], data.stars[i * 5 + 2]) * PC_TO_LY;

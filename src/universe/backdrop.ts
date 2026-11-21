@@ -5,14 +5,14 @@
 // Cloud layers follow the live forecast. After dusk the Moon becomes the key light (day-for-night), graded to the
 // eye's cool, desaturated night vision, with town light on the horizon.
 import * as THREE from 'three';
-import { Effect, EffectAttribute, BlendFunction, EffectComposer, EffectPass, RenderPass, NormalPass, CopyPass, ToneMappingEffect, ToneMappingMode, SMAAEffect } from 'postprocessing';
+import { Effect, EffectAttribute, BlendFunction, EffectComposer, EffectPass, RenderPass, NormalPass, CopyPass, SSAOEffect, ToneMappingEffect, ToneMappingMode, SMAAEffect } from 'postprocessing';
 import {
   AerialPerspectiveEffect, PrecomputedTexturesGenerator, SkyMaterial, getSunDirectionECEF, getMoonDirectionECEF,
 } from '@takram/three-atmosphere';
 import { CloudsEffect, CLOUD_SHAPE_TEXTURE_SIZE, CLOUD_SHAPE_DETAIL_TEXTURE_SIZE } from '@takram/three-clouds';
 import { Ellipsoid, Geodetic, STBNLoader, DataTextureLoader, parseUint8Array, radians } from '@takram/three-geospatial';
 import { TilesRenderer } from '3d-tiles-renderer';
-import { GoogleCloudAuthPlugin, TilesFadePlugin, GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
+import { GoogleCloudAuthPlugin, GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 
 const DEG = Math.PI / 180, BINS = 360;
@@ -24,7 +24,8 @@ export type Weather = { low: number; mid: number; high: number; lowBaseKm: numbe
 class Composite extends Effect {
   constructor() {
     super('FarsideComposite', /* glsl */ `
-      uniform float uNight, uGlow; uniform mat4 uInvProj, uCamWorld; uniform sampler2D uOverlay; uniform float uHasOverlay;
+      uniform float uNight, uGlow, uLights, uGroundY; uniform mat4 uInvProj, uCamWorld; uniform sampler2D uOverlay, uAlbedo, uNormal, uCity; uniform float uHasOverlay, uThrough;
+
       void mainImage(const in vec4 c, const in vec2 uv, const in float depth, out vec4 o){
         vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, 1.0, 1.0); vec3 d = normalize((uCamWorld * vec4(v.xyz / v.w, 0.0)).xyz);
         float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -32,12 +33,14 @@ class Composite extends Effect {
         float h = exp(-abs(d.y - 0.01) * 14.0) * (d.y > -0.01 ? 1.0 : 0.35);
         g += uNight * uGlow * vec3(0.055, 0.028, 0.012) * h;
         float ground = depth < 0.99999 ? 1.0 : 0.0;
+        if (ground > 0.5 && uLights > 0.01) g += texture2D(uCity, uv).rgb * uLights;
         float cloud = uHasOverlay > 0.5 ? texture2D(uOverlay, uv).a : 0.0;
-        o = vec4(g, (1.0 - ground) * (1.0 - cloud));
+        o = vec4(g, (1.0 - ground) * (1.0 - cloud * (1.0 - 0.85 * uThrough)));
       }`, {
       blendFunction: BlendFunction.SET, attributes: EffectAttribute.DEPTH,
       uniforms: new Map<string, THREE.Uniform>([['uNight', new THREE.Uniform(0)], ['uGlow', new THREE.Uniform(1)], ['uInvProj', new THREE.Uniform(new THREE.Matrix4())],
-        ['uCamWorld', new THREE.Uniform(new THREE.Matrix4())], ['uOverlay', new THREE.Uniform(null)], ['uHasOverlay', new THREE.Uniform(0)]]),
+        ['uCamWorld', new THREE.Uniform(new THREE.Matrix4())], ['uOverlay', new THREE.Uniform(null)], ['uHasOverlay', new THREE.Uniform(0)],
+        ['uLights', new THREE.Uniform(0)], ['uGroundY', new THREE.Uniform(0)], ['uAlbedo', new THREE.Uniform(null)], ['uNormal', new THREE.Uniform(null)], ['uCity', new THREE.Uniform(null)], ['uThrough', new THREE.Uniform(0)]]),
     });
   }
 }
@@ -80,8 +83,14 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   composer.addPass(new RenderPass(scene, camera));
   const normalPass = new NormalPass(scene, camera); composer.addPass(normalPass);
   aerial.normalBuffer = normalPass.texture; aerial.sunLight = true; aerial.skyLight = true;
+  // contact shadow between buildings, in the albedo, so the light has form to work on
+  const ssao = new SSAOEffect(camera, normalPass.texture, { worldDistanceThreshold: 3000, worldDistanceFalloff: 1500, worldProximityThreshold: 6, worldProximityFalloff: 3, radius: 0.06, intensity: 2.2, luminanceInfluence: 0, samples: opts.phone ? 9 : 16, rings: 4, bias: 0.02, fade: 0.02, resolutionScale: 0.5 } as never);
+  if (!opts.phone) composer.addPass(new EffectPass(camera, ssao));
+  const albedoRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+  composer.addPass(new CopyPass(albedoRT, true));
   composer.addPass(new EffectPass(camera, clouds, aerial));
-  const comp = new Composite(), tone = new ToneMappingEffect({ mode: ToneMappingMode.AGX });
+  const comp = new Composite(); comp.uniforms.get('uAlbedo')!.value = albedoRT.texture; comp.uniforms.get('uNormal')!.value = normalPass.texture;
+  const tone = new ToneMappingEffect({ mode: ToneMappingMode.AGX });
   composer.addPass(new EffectPass(camera, tone, new SMAAEffect()));
   composer.addPass(new EffectPass(camera, comp)); // after tone mapping, so the alpha is left alone
   const out = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
@@ -102,6 +111,38 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), quadMat); quad.frustumCulled = false; quad.renderOrder = 11; quad.name = 'backdrop';
 
+  // the city at night, drawn a second time with exact positions: sodium light pooled on streets and squares, and a
+  // scatter of lit windows on walls; added in the final pass
+  const cityRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  const cityMat = new THREE.ShaderMaterial({
+    uniforms: { map: { value: null as THREE.Texture | null }, uGroundY: { value: 0 }, uCam: { value: new THREE.Vector3() } },
+    vertexShader: 'varying vec3 vW; varying vec2 vUv; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: /* glsl */ `
+      uniform sampler2D map; uniform float uGroundY; uniform vec3 uCam; varying vec3 vW; varying vec2 vUv;
+      float hash3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+      void main(){
+        vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (dot(n, uCam - vW) < 0.0) n = -n;
+        vec3 alb = texture2D(map, vUv).rgb;
+        float hgt = vW.y - uGroundY, dist = length(uCam - vW);
+        float street = exp(-max(hgt - 1.0, 0.0) / 3.0) * smoothstep(0.6, 0.92, n.y);
+        float wall = 1.0 - smoothstep(0.3, 0.55, abs(n.y));
+        // windows: small panes on a storey grid, about one in eight lit; not on trees (green, rough albedo)
+        vec3 cell = vW / vec3(3.0, 3.0, 3.0); vec3 f = fract(cell);
+        float inWin = step(0.38, f.y) * step(f.y, 0.72) * step(0.35, max(f.x, f.z)) * step(min(f.x, f.z), 0.65);
+        float veg = smoothstep(0.0, 0.05, alb.g - max(alb.r, alb.b)) + smoothstep(0.12, 0.05, dot(alb, vec3(0.33)));
+        float lit = step(0.87, hash3(floor(cell))) * inWin * wall * step(2.5, hgt) * step(hgt, 80.0) * (1.0 - clamp(veg, 0.0, 1.0));
+        vec3 sodium = vec3(1.0, 0.55, 0.2) * street * (0.05 + dot(alb, vec3(0.33)) * 0.9);
+        vec3 win = mix(vec3(1.0, 0.76, 0.45), vec3(0.8, 0.88, 1.0), step(0.88, hash3(floor(cell) + 7.0))) * lit * 0.32;
+        gl_FragColor = vec4((sodium + win) * exp(-dist / 7000.0), 1.0);
+      }`,
+  });
+  cityMat.extensions = { derivatives: true } as never;
+  comp.uniforms.get('uCity')!.value = cityRT.texture;
+  const bindMap = (o: THREE.Object3D) => o.traverse((m) => {
+    const mesh = m as THREE.Mesh; if (!mesh.isMesh) return;
+    mesh.onBeforeRender = (_r, _s, _c, _g, mat) => { if (mat === cityMat) { cityMat.uniforms.map.value = (mesh.material as THREE.MeshBasicMaterial).map ?? null; cityMat.uniformsNeedUpdate = true; } };
+  });
+
   // ground and skyline
   let ground: number | null = null, probeN = 0, eyeUp = 0;
   const ray = new THREE.Raycaster();
@@ -110,14 +151,18 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   // the street, not the roof or spire you might be standing next to: the lowest of a ring of probes around you
   function probeGround() {
     if (!tiles || probeN++ % 20) return;
-    let low = Infinity;
-    for (let i = 0; i < 9; i++) {
-      const r = i === 0 ? 0 : 25, a = (i / 8) * Math.PI * 2;
-      ray.set(new THREE.Vector3(Math.cos(a) * r, (ground ?? 0) + 400, Math.sin(a) * r), new THREE.Vector3(0, -1, 0)); ray.far = 3000;
+    // 24 probes on rings out to 150 m: in an old town every probe near you can land on a roof
+    const hs2: number[] = [];
+    for (let i = 0; i < 25; i++) {
+      const r = i === 0 ? 0 : [40, 90, 150][(i - 1) % 3], a = (i / 24) * Math.PI * 2 * 2.618;
+      ray.set(new THREE.Vector3(Math.cos(a) * r, 1500, Math.sin(a) * r), new THREE.Vector3(0, -1, 0)); ray.far = 4000;
       const hs = ray.intersectObject(tiles.group, true);
-      if (hs.length) low = Math.min(low, hs[hs.length - 1].point.y);
+      if (hs.length) hs2.push(hs[hs.length - 1].point.y);
     }
-    if (isFinite(low) && (ground === null || Math.abs(low - ground) < 60 || probeN < 400)) ground = low;
+    hs2.sort((x, y) => x - y);
+    const low = hs2.length >= 5 ? hs2[Math.floor(hs2.length * 0.15)] : Infinity; // a low percentile: streets, not a hole or the river
+    // detail refines over time: always take the latest lowest surface (a roof or spire is never the lowest of nine)
+    if (isFinite(low)) ground = ground === null ? low : ground + (low - ground) * 0.5;
   }
   function scanSkyline() {
     if (!tiles || ground === null) return;
@@ -146,15 +191,23 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     const t = new TilesRenderer();
     t.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: opts.mapsKey, autoRefreshToken: true }));
     t.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
-    t.registerPlugin(new TilesFadePlugin());
-    t.errorTarget = opts.phone ? 12 : 6;
+    // no TilesFadePlugin: it keeps the coarse parent tiles in the scene while children fade in, and the normal and
+    // lights passes (which override materials) would draw those flat parents over the buildings
+    // detail where you are first: full detail near, less toward the horizon (which is all grazing angles), and more
+    // tiles decoded at once
+    t.errorTarget = opts.phone ? 10 : 5;
+    t.errorFalloff = opts.phone ? 20 : 14; t.errorFalloffDensity = 3e-4;
+    t.loadSiblings = false;
+    t.parseQueue.maxJobs = opts.phone ? 6 : 14;
+    (t.downloadQueue as unknown as { maxJobsPerOrigin: number }).maxJobsPerOrigin = 48;
     t.group.matrixAutoUpdate = false; t.group.matrix.copy(ecefToWorld); t.group.updateMatrixWorld(true);
-    t.addEventListener('load-model', (ev: { scene: THREE.Object3D }) => ev.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.geometry.attributes.normal) m.geometry.computeVertexNormals(); }));
+    t.addEventListener('load-model', (ev: { scene: THREE.Object3D }) => { ev.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.geometry.attributes.normal) m.geometry.computeVertexNormals(); }); bindMap(ev.scene); });
     t.addEventListener('load-root-tileset', () => { ready = true; });
     t.addEventListener('load-error', () => { if (!t.root) failed = true; });
     scene.add(t.group); tiles = t;
   }
 
+  const wind = new THREE.Vector2(); let wantCov = 0.3; const shapeWind = new THREE.Vector3();
   const sunE = new THREE.Vector3(), moonE = new THREE.Vector3(), rot = new THREE.Matrix4(), tmp = new THREE.Vector3();
   let exposure = 10, first = true, k = 0;
   const size = new THREE.Vector2();
@@ -174,24 +227,32 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     setWeather(w: Weather | null) {
       const L = clouds.cloudLayers;
-      if (!w) { clouds.coverage = 0.3; return; }
+      if (!w) { wantCov = 0.3; return; }
       const tot = 1 - (1 - w.low / 100) * (1 - w.mid / 100) * (1 - 0.6 * w.high / 100);
-      clouds.coverage = THREE.MathUtils.clamp(0.18 + 0.62 * tot, 0, 0.85);
-      L[0].altitude = w.lowBaseKm * 1000; L[0].height = w.low < 8 ? 0 : THREE.MathUtils.clamp(450 + w.cape * 0.9, 450, 2600); L[0].densityScale = 0.2;
-      L[1].altitude = Math.max(2200, w.z700 * 0.85); L[1].height = w.mid < 8 ? 0 : 900; L[1].densityScale = 0.12;
+      wantCov = THREE.MathUtils.clamp(0.18 + 0.62 * tot, 0, 0.85);
+      // real depth: stratocumulus about a kilometre thick, cumulus towering with the instability (CAPE)
+      L[0].altitude = w.lowBaseKm * 1000; L[0].height = w.low < 8 ? 0 : THREE.MathUtils.clamp(950 + w.cape * 1.4, 950, 3600); L[0].densityScale = 0.22; L[0].shapeAlteringBias = w.cape > 100 ? 0.2 : 0.35;
+      L[1].altitude = Math.max(2200, w.z700 * 0.85); L[1].height = w.mid < 8 ? 0 : 1100; L[1].densityScale = 0.12;
       L[2].altitude = Math.max(6000, w.z300 * 0.85); L[2].height = w.high < 8 ? 0 : 500; L[2].densityScale = 0.003;
       L[3].altitude = 0; L[3].height = w.visibilityM < 1500 ? 250 : 0; L[3].densityScale = 0.05;
       const a = (w.windFrom + 180) * DEG, v = (w.windKmh / 3.6) / 1e5; // towards; texture units per second (rough)
-      clouds.localWeatherVelocity.set(Math.sin(a) * v, Math.cos(a) * v);
+      wind.set(Math.sin(a) * v, Math.cos(a) * v);
+      // the clouds also boil and change shape as they drift
+      clouds.shapeVelocity.set(0, 0, 0); shapeWind.set(Math.sin(a), 0.15, Math.cos(a)).multiplyScalar((w.windKmh / 3.6) * 3e-4 * 0.6);
     },
     /** Renders the backdrop for this frame (call before the main render). */
-    update(o: { visible: boolean; camLocal: THREE.Quaternion; fov: number; aspect: number; date: Date; moonLit: number; glow: number; up: number }) {
+    update(o: { visible: boolean; camLocal: THREE.Quaternion; fov: number; aspect: number; date: Date; moonLit: number; glow: number; up: number; timeScale: number; seeThrough: boolean; clouds: boolean }) {
       k += ((o.visible ? 1 : 0) - k) * 0.05;
       quad.visible = k > 0.003;
       if (!quad.visible) { credit.hidden = true; return; }
       renderer.getDrawingBufferSize(size);
       if (out.width !== size.x || out.height !== size.y) { composer.setSize(size.x / renderer.getPixelRatio(), size.y / renderer.getPixelRatio(), false); out.setSize(size.x, size.y); }
+      const cu = comp.uniforms;
       eyeUp = 32 + o.up;
+      clouds.coverage += ((o.clouds ? wantCov : 0) - clouds.coverage) * 0.05;
+      clouds.localWeatherVelocity.copy(wind).multiplyScalar(Math.min(o.timeScale, 600));
+      clouds.shapeVelocity.copy(shapeWind).multiplyScalar(Math.min(o.timeScale, 600));
+      cu.get('uThrough')!.value = o.seeThrough ? 1 : 0;
       camera.fov = o.fov; camera.aspect = o.aspect; camera.updateProjectionMatrix();
       camera.position.copy(eye()); camera.quaternion.copy(o.camLocal); camera.updateMatrixWorld();
 
@@ -204,8 +265,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       const moonGain = moonAlt > 3 ? 0.035 + 0.11 * o.moonLit : 0.012;
       const ev = night ? 10 * moonGain : 10 * Math.pow(10, THREE.MathUtils.clamp(-sunAlt, 0, 7) * 0.33);
       exposure += (ev - exposure) * (first ? 1 : 0.05); first = false;
-      const cu = comp.uniforms;
       cu.get('uNight')!.value = night ? 1 : THREE.MathUtils.smoothstep(-sunAlt, 2, 7) * 0.6; cu.get('uGlow')!.value = o.glow;
+      cu.get('uLights')!.value = THREE.MathUtils.smoothstep(-sunAlt, -1, 6) * (0.6 + 0.4 * o.glow); cu.get('uGroundY')!.value = ground ?? 0;
       cu.get('uInvProj')!.value.copy(camera.projectionMatrixInverse); cu.get('uCamWorld')!.value.copy(camera.matrixWorld);
       const ov = clouds.atmosphereOverlay; cu.get('uOverlay')!.value = ov?.map ?? null; cu.get('uHasOverlay')!.value = ov ? 1 : 0;
 
@@ -222,14 +283,38 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       }
 
       // render with our own exposure and state, then put the renderer back as we found it
+      const prevClear = renderer.getClearColor(new THREE.Color()), prevAlpha = renderer.getClearAlpha();
       const prev = { exp: renderer.toneMappingExposure, tm: renderer.toneMapping, target: renderer.getRenderTarget(), auto: renderer.autoClear, xr: renderer.xr.enabled, sm: renderer.shadowMap.autoUpdate };
       renderer.toneMappingExposure = exposure; renderer.xr.enabled = false; renderer.shadowMap.autoUpdate = false;
+      if (tiles && cu.get('uLights')!.value > 0.01) {
+        if (cityRT.width !== size.x || cityRT.height !== size.y) cityRT.setSize(size.x, size.y);
+        cityMat.uniforms.uGroundY.value = ground ?? 0; cityMat.uniforms.uCam.value.copy(camera.position);
+        skyMesh.visible = false; scene.overrideMaterial = cityMat;
+        renderer.setRenderTarget(cityRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
+        scene.overrideMaterial = null; skyMesh.visible = true;
+      }
       composer.render();
       renderer.toneMappingExposure = prev.exp; renderer.toneMapping = prev.tm; renderer.autoClear = prev.auto; renderer.xr.enabled = prev.xr; renderer.shadowMap.autoUpdate = prev.sm;
-      renderer.setRenderTarget(prev.target);
+      renderer.setRenderTarget(prev.target); renderer.setClearColor(prevClear, prevAlpha);
       quadMat.uniforms.uK.value = k;
     },
     hideCredit() { credit.hidden = true; },
+    get tiles() { return tiles; }, cityMat,
+    /** 0..1: how complete the view of your surroundings is (tiles in view loaded, the street found). */
+    get progress() {
+      if (!opts.mapsKey || failed) return 1;
+      if (!tiles || !ready) return 0.05;
+      const st = (tiles as unknown as { stats: Record<string, number> }).stats;
+      const pending = (st.queued ?? 0) + (st.downloading ?? 0) + (st.parsing ?? 0);
+      const done = st.loaded ?? 0;
+      const k = done / Math.max(1, done + pending);
+      return Math.min(ground === null ? 0.6 : 1, 0.1 + 0.9 * (pending === 0 && done > 50 ? 1 : k));
+    },
+    debug() {
+      const L = clouds.cloudLayers;
+      return { coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
+        stats: tiles ? { ...(tiles as unknown as { stats: Record<string, number> }).stats } : null, visible: (tiles as unknown as { visibleTiles?: Set<unknown> })?.visibleTiles?.size };
+    },
   };
 }
 export type Backdrop = ReturnType<typeof backdrop>;
