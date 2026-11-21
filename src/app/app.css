@@ -219,3 +219,4 @@ body.obj-open #map-credit { left: auto; right: 12px; }
 #building span { color: #8f98aa; font-size: 13px; }
 #building i { display: block; width: min(320px, 70vw); height: 2px; margin: 14px auto 0; background: rgba(255,255,255,.12); border-radius: 2px; overflow: hidden; }
 #building em { display: block; height: 100%; width: 2%; background: #f0c27a; transition: width .4s ease; }
+.obs-change { font: inherit; font-size: 12px; margin-left: 6px; padding: 1px 8px; border-radius: 99px; border: 1px solid rgba(240,194,122,.5); background: transparent; color: #f0c27a; cursor: pointer; }

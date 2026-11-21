@@ -35,7 +35,9 @@ class Composite extends Effect {
         float ground = depth < 0.99999 ? 1.0 : 0.0;
         if (ground > 0.5 && uLights > 0.01) g += texture2D(uCity, uv).rgb * uLights;
         float cloud = uHasOverlay > 0.5 ? texture2D(uOverlay, uv).a : 0.0;
-        o = vec4(g, (1.0 - ground) * (1.0 - cloud * (1.0 - 0.85 * uThrough)));
+        // see-through: the clouds thin to a veil and the stars behind them shine at full strength
+        g = mix(g, g * 0.4, cloud * uThrough);
+        o = vec4(g, (1.0 - ground) * (1.0 - cloud * (1.0 - uThrough)));
       }`, {
       blendFunction: BlendFunction.SET, attributes: EffectAttribute.DEPTH,
       uniforms: new Map<string, THREE.Uniform>([['uNight', new THREE.Uniform(0)], ['uGlow', new THREE.Uniform(1)], ['uInvProj', new THREE.Uniform(new THREE.Matrix4())],

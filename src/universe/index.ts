@@ -35,7 +35,40 @@ function gps(): Promise<Observer | null> {
   });
 }
 
+/** Approximate place from your network (city level), when the browser gives no GPS. */
+async function ipPlace(): Promise<Observer | null> {
+  try {
+    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 5000);
+    const j = await (await fetch('https://get.geojs.io/v1/ip/geo.json', { signal: ctl.signal })).json();
+    const lat = +j.latitude, lon = +j.longitude; if (!isFinite(lat) || !isFinite(lon)) return null;
+    return { lat, lon, label: `${j.city || j.region || 'near you'} (approx., from your network)`, source: 'default' };
+  } catch { return null; }
+}
+/** Lets you name your town (Open-Meteo geocoding: only what you type is sent); remembered. */
+export function placeSearch(into: HTMLElement, obs: Observer, after?: (label: string) => void) {
+  if (into.querySelector('input')) return;
+  const prev = into.textContent || '';
+  const inp = document.createElement('input'); inp.placeholder = 'Your town or city'; inp.className = 'obs-input'; into.textContent = ''; into.append(inp); inp.focus();
+  const done = (label: string) => { into.textContent = label; after?.(label); };
+  inp.addEventListener('keydown', async (k) => {
+    k.stopPropagation();
+    if (k.key === 'Escape') return done(prev);
+    if (k.key !== 'Enter' || !inp.value.trim()) return;
+    try {
+      const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=${encodeURIComponent(inp.value.trim())}`);
+      const hit = (await r.json()).results?.[0];
+      if (!hit) { inp.value = ''; inp.placeholder = 'Not found, try again'; return; }
+      const label = [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(', ');
+      Object.assign(obs, { lat: hit.latitude, lon: hit.longitude, label, source: 'saved' });
+      try { localStorage.setItem('fs-place', JSON.stringify({ lat: hit.latitude, lon: hit.longitude, label })); } catch { /* blocked */ }
+      done(label);
+    } catch { inp.placeholder = 'Offline, try later'; }
+  });
+  inp.addEventListener('blur', () => setTimeout(() => { if (into.contains(inp)) done(prev); }, 200));
+}
+
 const $ = (id: string) => document.getElementById(id)!;
+let ctxObs: Observer;
 const container = $('scene-container') as HTMLDivElement;
 const meta = $('meta');
 // surface any failure on the landing screen instead of freezing on "locating…"
@@ -61,27 +94,10 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   const obs: Observer = guessObserver();
   meta.innerHTML = `observer <b id="obs" title="Change place">${obs.label}</b> · loading…`;
   // a place you set by name wins over GPS; otherwise GPS replaces the timezone guess when the browser allows it
-  if ((obs as { source?: string }).source !== 'saved') gps().then((g) => { if (g) { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
-  // click the place to change it: searched by name (Open-Meteo geocoding, only what you type is sent) and remembered
-  document.addEventListener('click', (e) => {
-    const el = (e.target as HTMLElement).closest('#obs') as HTMLElement | null; if (!el || el.querySelector('input')) return;
-    const inp = document.createElement('input'); inp.placeholder = 'Town or city'; inp.className = 'obs-input'; el.textContent = ''; el.append(inp); inp.focus();
-    const done = (label: string) => { el.textContent = label; };
-    inp.addEventListener('keydown', async (k) => {
-      if (k.key === 'Escape') return done(obs.label);
-      if (k.key !== 'Enter' || !inp.value.trim()) return;
-      try {
-        const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=${encodeURIComponent(inp.value.trim())}`);
-        const hit = (await r.json()).results?.[0];
-        if (!hit) { inp.value = ''; inp.placeholder = 'Not found, try again'; return; }
-        const label = [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(', ');
-        Object.assign(obs, { lat: hit.latitude, lon: hit.longitude, label, source: 'saved' });
-        try { localStorage.setItem('fs-place', JSON.stringify({ lat: hit.latitude, lon: hit.longitude, label })); } catch { /* blocked */ }
-        done(label);
-      } catch { inp.placeholder = 'Offline, try later'; }
-    });
-    inp.addEventListener('blur', () => setTimeout(() => { if (el.contains(inp)) done(obs.label); }, 200));
-  });
+  if ((obs as { source?: string }).source !== 'saved') gps().then((g) => { if (g && obs.source !== 'saved') { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
+  // GPS if the browser allows it; otherwise your network's city; the timezone guess only as a last resort
+  if ((obs as { source?: string }).source !== 'saved') ipPlace().then((g) => { if (g && obs.source === 'timezone') { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
+  document.addEventListener('click', (e) => { const el = (e.target as HTMLElement).closest('#obs') as HTMLElement | null; if (el) placeSearch(el, obs); });
   const tl = new THREE.TextureLoader();
   const T = (f: string) => new Promise<THREE.Texture>((res) => tl.load(`${import.meta.env.BASE_URL}tex/${f}`, (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; res(t); }, undefined, () => res(new THREE.Texture())));
   const [data, , tex] = await Promise.all([
@@ -96,11 +112,11 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   world.renderer.setClearColor(0x000000, 0);
   if (!world.session) world.scene.background = new THREE.Color(0x030406);
   const px = Math.max(1, world.renderer.getPixelRatio());
-  setContext({ world, data, tex, obs, px });
+  setContext({ world, data, tex, obs, px }); ctxObs = obs;
   world.registerSystem(ParallaxSystem);
   world.visibilityState.subscribe((v) => { world.scene.background = v === 'non-immersive' ? new THREE.Color(0x030406) : null; });
 
-  meta.innerHTML = `observer <b id="obs" title="Change place">${obs.label}</b><br><b>${data.meta.count.toLocaleString('en-US')}</b> stars · <b>${data.exo.planets.toLocaleString('en-US')}</b> exoplanets · <b>${data.tle.sats.length}</b> satellites · ephemeris ${data.eph.fetched.slice(0, 10)}<br>HYG v4.1 · NASA Exoplanet Archive · JPL Horizons · CelesTrak · CMB map ESA/Planck Collaboration · ground photo Poly Haven (CC0)`;
+  meta.innerHTML = `observer <b id="obs" title="Change place">${obs.label}</b> <button type="button" class="obs-change" onclick="document.getElementById('obs').click()">not here? change</button><br><b>${data.meta.count.toLocaleString('en-US')}</b> stars · <b>${data.exo.planets.toLocaleString('en-US')}</b> exoplanets · <b>${data.tle.sats.length}</b> satellites · ephemeris ${data.eph.fetched.slice(0, 10)}<br>HYG v4.1 · NASA Exoplanet Archive · JPL Horizons · CelesTrak · CMB map ESA/Planck Collaboration · ground photo Poly Haven (CC0)`;
   const enter = $('enter') as HTMLButtonElement;
   enter.disabled = false;
   ($('preview') as HTMLButtonElement).disabled = false;
@@ -157,6 +173,7 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   document.querySelectorAll<HTMLButtonElement>('#tools button').forEach((b) => (b.onclick = () => {
     const px = (window as unknown as { __px: { pressDock(id: string): void; toggleClouds(): boolean; toggleSeeThrough(): boolean; seeThrough: boolean } }).__px;
     if (b.dataset.id === 'clouds') { b.classList.toggle('on', px.toggleClouds()); return; } // Farside layers
+    if (b.dataset.id === 'place') { const sm = b.querySelector('small') as HTMLElement; placeSearch(sm, ctxObs); return; }
     if (b.dataset.id === 'through') { b.classList.toggle('on', px.toggleSeeThrough()); return; }
     px.pressDock(b.dataset.id!);
   }));

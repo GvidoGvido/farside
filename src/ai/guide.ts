@@ -226,5 +226,12 @@ export function templateAnswer(action: Action, f: Facts): string {
   const list = (f.visible_now || f.candidates) as { name: string; direction: string; altitude_deg: number }[] | undefined;
   if (list?.length) return "Visible now: " + list.map((p) => `${p.name} (${p.direction}, ${p.altitude_deg}°)`).join(", ") + ".";
   if (list) return "Nothing from the Solar System is easy to see right now.";
+  // a question on an object's card: answer from the card's own facts
+  const o = f as { object?: string; now?: string; magnitude?: number; distance?: string; rises?: string; sets?: string; kind?: string };
+  if (typeof o.object === "string") {
+    const bits = [o.now ? `${o.object} is ${o.now} right now` : o.object, o.distance ? `${o.distance} away` : "", typeof o.magnitude === "number" ? `magnitude ${o.magnitude}` : ""].filter(Boolean);
+    const rs = o.rises || o.sets ? ` It rises at ${o.rises ?? "—"} and sets at ${o.sets ?? "—"}.` : "";
+    return bits.join(", ") + "." + rs + " (The AI model isn't reachable just now, so this is straight from the sky data.)";
+  }
   return "I can't answer that one without the AI model. Try asking where a planet is, or what's visible now.";
 }
