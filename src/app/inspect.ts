@@ -356,8 +356,9 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
 
   const removeBranches = branchesOverlay(c.branches, () => ctx.anchor(t), (b) => converse(b.long ? `Tell me more: ${b.v}` : `Tell me more about its ${b.k.toLowerCase()}: ${b.v}`));
   let alive = true;
+  const descAbort = new AbortController();
   const close = (fromUniverse = false) => {
-    if (!alive) return; alive = false;
+    if (!alive) return; alive = false; descAbort.abort();
     removeBranches(); el.classList.add("out"); setTimeout(() => el.remove(), 220);
     if (closeCurrent === close) { closeCurrent = null; document.body.classList.remove("obj-open"); }
     if (!fromUniverse) ctx.close();
@@ -397,6 +398,8 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
     const other = stay ? null : ctx.mentions(q).map((m) => m.target).find((x) => x.kind !== "cloud" && !ctx.same(x, t));
     if (other && !COMPARE.test(q)) { hop(other, q); return; }
     busy = true; input.value = ""; suggest.replaceChildren();
+    // the on-device model does one thing at a time: a question comes before the description
+    descAbort.abort();
     const turn = document.createElement("div"); turn.className = "msg";
     turn.innerHTML = `<div class="you"></div><div class="stage"><span class="ind"></span><span>Understanding</span></div><p class="said"></p><div class="meta"></div><div class="acts"></div>`;
     turn.querySelector(".you")!.textContent = q;
@@ -443,8 +446,9 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
 
   // the description, written from the facts
   const desc = el.querySelector<HTMLElement>(".desc")!, src = el.querySelector<HTMLElement>(".desc-src")!;
-  ctx.guide.describe(c.facts, (soFar) => { if (alive) desc.textContent = soFar; }).then((r) => {
+  ctx.guide.describe(c.facts, (soFar) => { if (alive) desc.textContent = soFar; }, descAbort.signal).then((r) => {
     if (!alive) return;
+    if (descAbort.signal.aborted) { if (!r.text && !desc.textContent?.trim()) { desc.remove(); src.remove(); } return; }
     if (r.text) { desc.textContent = r.text; src.textContent = `Written ${SOURCE_LABEL[r.step.source]} from the data below · ${fmtMs(r.step.ms)}`; }
     else { desc.remove(); src.remove(); }
   });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { guessAction, parseAction, actionJsonSchema } from "../src/ai/action";
 import { factsFor, momentFor } from "../src/engine/facts";
-import { templateAnswer } from "../src/ai/guide";
+import { cardAnswer, factsAnswer, templateAnswer } from "../src/ai/guide";
 import { position, riseSet, darkness } from "../src/engine/sky";
 
 const riga = { lat: 56.9496, lon: 24.1052, elevationM: 10 };
@@ -80,5 +80,25 @@ describe("facts", () => {
     expect(list.length).toBeGreaterThan(0);
     for (const p of list) expect(p.altitude_deg).toBeGreaterThan(2);
     expect(list.map((p) => p.magnitude)).toEqual(list.map((p) => p.magnitude).slice().sort((a, b) => a - b));
+  });
+});
+
+describe("card answers from the card's own facts", () => {
+  const vega = { object: "Vega", kind: "star", magnitude: 0, distance_light_years: 25, light_left: "in 2001", surface_temperature_K: 10100, colour: "blue-white",
+    luminosity_suns: 49.2, estimated_radius_suns: 2.3, now: "56.7° above W", rises_sets: "never sets here" };
+  it("answers where it is", () => {
+    expect(cardAnswer("About Vega: Where is Vega?", vega)).toBe("Vega is 56.7° above W right now.");
+  });
+  it("answers how far and how big", () => {
+    expect(cardAnswer("How far away is it?", vega)).toMatch(/about 25 light-years away; the light you see left it in 2001/);
+    expect(cardAnswer("How big is it compared to the Sun?", vega)).toMatch(/2.3 times as wide as the Sun/);
+  });
+  it("leaves what the facts don't cover to the model", () => {
+    expect(cardAnswer("Will it ever explode?", vega)).toBeNull();
+  });
+  it("is used by the no-model answer in a card conversation", () => {
+    const a = { intent: "other", target: "none", near: "none", direction: "none", when: "now" } as const;
+    expect(templateAnswer(a, { looking_at: vega, sources: [] }, "About Vega: Where is Vega?")).toBe("Vega is 56.7° above W right now.");
+    expect(factsAnswer(a, { looking_at: vega, sources: [] }, "About Vega: Will it ever explode?")).toBeNull();
   });
 });

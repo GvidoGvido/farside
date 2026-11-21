@@ -84,10 +84,12 @@ export function initShell(opts: ShellOptions) {
   // ---------------------------------------------------------------- AI status
   const LANG = [{ type: "text", languages: ["en"] }];
   const LM = (self as unknown as { LanguageModel?: { availability(o: unknown): Promise<string> } }).LanguageModel;
+  let warmed = false;
   const showAi = async () => {
     const pill = $("ai");
     const a = LM ? await LM.availability({ expectedInputs: LANG, expectedOutputs: LANG }).catch(() => "unavailable") : "unavailable";
     if (a === "available") {
+      if (!warmed) { warmed = true; setTimeout(() => void guide.warm(), 3000); }
       pill.className = "pill device";
       pill.innerHTML = `<span class="dot"></span><span>On-device AI · works offline</span>`;
     } else if (a === "downloadable" || a === "downloading") {

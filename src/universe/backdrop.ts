@@ -161,6 +161,10 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   // ground and skyline
   let ground: number | null = null, probeN = 0, eyeUp = 0;
   const ray = new THREE.Raycaster();
+  // a second, unseen camera looking straight down from the eye: tiles load for what is in view, and the street under
+  // you is out of view when you look at the horizon. Without it the first coarse tile can be taken for the ground,
+  // which lifts the eye, which keeps the street out of view for good (seen in Riga: stuck 95 m up).
+  const downCam = new THREE.PerspectiveCamera(120, 1, 1, 1e5); downCam.up.set(0, 0, -1);
   const skyline = new Float32Array(BINS).fill(-1); let scanBin = 0;
   const eye = () => new THREE.Vector3(0, (ground ?? 0) + eyeUp, 0);
   // the street, not the roof or spire you might be standing next to: the lowest of a ring of probes around you
@@ -242,6 +246,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     t.addEventListener('load-root-tileset', () => { ready = true; clearTimeout(googleTimer); });
     t.addEventListener('load-error', () => { if (tiles === t && !t.root) fallBack('refused'); });
     googleTimer = window.setTimeout(() => { if (tiles === t && !ready) fallBack('no answer'); }, GOOGLE_WAIT_MS);
+    t.setCamera(downCam); t.setResolution(downCam, 384, 384);
     scene.add(t.group); tiles = t;
   }
 
@@ -311,6 +316,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       const ov = clouds.atmosphereOverlay; cu.get('uOverlay')!.value = ov?.map ?? null; cu.get('uHasOverlay')!.value = ov ? 1 : 0;
 
       if (tiles) {
+        downCam.position.copy(camera.position); downCam.lookAt(camera.position.x, camera.position.y - 1, camera.position.z); downCam.updateMatrixWorld();
         tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer); tiles.update();
         probeGround(); scanSkyline();
         if (ready && ground !== null) loadedK = Math.min(1, loadedK + 0.02);
@@ -366,9 +372,15 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       const k = done / Math.max(1, done + pending);
       return Math.min(ground === null ? 0.6 : 1, 0.1 + 0.9 * (pending === 0 && done > 50 ? 1 : k));
     },
+    /** Diagnostics: every surface a straight-down ray at (x, z) meets, with what it hit. */
+    probe(x = 0, z = 0) {
+      if (!tiles) return [];
+      ray.set(new THREE.Vector3(x, 1500, z), new THREE.Vector3(0, -1, 0)); ray.far = 4000;
+      return ray.intersectObject(tiles.group, true).map((h) => ({ y: Math.round(h.point.y), visible: (() => { let o: THREE.Object3D | null = h.object; while (o) { if (!o.visible) return false; o = o.parent; } return true; })(), name: h.object.name }));
+    },
     debug() {
       const L = clouds.cloudLayers;
-      return { source, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
+      return { source, at, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
         stats: tiles ? { ...(tiles as unknown as { stats: Record<string, number> }).stats } : null, visible: (tiles as unknown as { visibleTiles?: Set<unknown> })?.visibleTiles?.size };
     },
   };

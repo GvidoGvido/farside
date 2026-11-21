@@ -125,15 +125,25 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
   }
 
   return {
+    /** Loads Gemini Nano in the background so the first real question doesn't wait for it (the first call is slow). */
+    async warm() {
+      if (!(await localReady()) || !LM) return;
+      try {
+        const lm = LM as unknown as { create(o: unknown): Promise<{ prompt(t: string): Promise<string>; destroy(): void }> };
+        const s = await lm.create({ expectedInputs: LANG, expectedOutputs: LANG });
+        await s.prompt("Reply with OK."); s.destroy();
+      } catch { /* the first question will load it instead */ }
+    },
+
     /** Starts the one-time Gemini Nano download; must be called from a user gesture. */
     prepare: (onProgress?: (fraction: number) => void) => understand.initializeDeviceModel(onProgress),
 
     /** Writes the description for an object card from its facts, streamed; falls back to null when no model runs. */
-    async describe(facts: Record<string, unknown>, onText?: (soFar: string, source: Source) => void): Promise<{ text: string | null; step: Step }> {
+    async describe(facts: Record<string, unknown>, onText?: (soFar: string, source: Source) => void, signal?: AbortSignal): Promise<{ text: string | null; step: Step }> {
       const t = performance.now();
       if (mode === InferenceMode.ONLY_ON_DEVICE && !(await localReady())) return { text: null, step: { source: "rules", ms: 0 } };
       try {
-        const r = await describer.generateContentStream(`Facts (JSON): ${JSON.stringify(facts)}`);
+        const r = await describer.generateContentStream(`Facts (JSON): ${JSON.stringify(facts)}`, { signal });
         let text = "", source: Source = "in_cloud";
         for await (const chunk of r.stream) { source = chunk.inferenceSource as Source; text += chunk.text(); onText?.(text, source); }
         return { text: text.trim(), step: { source, ms: Math.round(performance.now() - t) } };
@@ -153,9 +163,13 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     ): Promise<Answer> {
       const { now = new Date(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone, on = {} } = opts;
       const t0 = performance.now();
-      const path: Path = (await localReady()) ? "two_step" : "single_pass";
-      const understood = path === "single_pass"
-        ? { value: guessAction(question), step: { source: "rules" as Source, ms: 0 } }
+      const local = await localReady();
+      const path: Path = local ? "two_step" : "single_pass";
+      const rules = guessAction(question);
+      // Nano takes seconds per call, so it only reads the question when the rules can't: in a card the object is
+      // already known, and a named body or a clear intent is enough
+      const understood = !local || opts.chat || rules.intent !== "other"
+        ? { value: rules, step: { source: "rules" as Source, ms: 0 } }
         : await run(
         async () => {
           const r = await understand.generateContent(`Question: ${question}`, { signal: opts.signal });
@@ -163,13 +177,16 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
           if (!action) throw new Error("model returned no valid action");
           return { value: action, source: r.response.inferenceSource as Source };
         },
-        () => guessAction(question),
+        () => rules,
       );
       on.understood?.(understood.value, understood.step);
       const facts: Facts = factsFor(understood.value, now, observer, tz);
       if (path === "single_pass" && !opts.chat) facts.whole_sky = skySnapshot(now, observer, tz);
       if (opts.context) Object.assign(facts, opts.context);
       on.facts?.(facts);
+      // an answer straight from the facts at once, so there is never a blank wait; the model's wording replaces it
+      const instant = factsAnswer(understood.value, facts, question);
+      if (local && instant) on.text?.(instant, "rules");
       const answered = await run(
         async () => {
           if (path === "single_pass" && mode === InferenceMode.ONLY_ON_DEVICE) throw new Error("no on-device model in this browser");
@@ -193,7 +210,7 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
           return { value: text.trim(), source };
         },
         () => {
-          const text = templateAnswer(understood.value, facts);
+          const text = templateAnswer(understood.value, facts, question);
           on.text?.(text, "rules");
           return text;
         },
@@ -217,8 +234,40 @@ export type GuideEvents = {
   done?: (answer: Answer) => void;
 };
 
+/** Answers a question on an object's card from the card's own facts, or null when they don't cover it. */
+export function cardAnswer(question: string, o: Record<string, unknown>): string | null {
+  const name = String(o.object ?? "It"), s = question.toLowerCase().replace(/^about [^:]*:\s*/, "");
+  const has = (k: string) => o[k] !== undefined && o[k] !== null && o[k] !== "";
+  const out: string[] = [];
+  if (/\b(where|see|find|visible|up|now|look|spot)\b/.test(s) && has("now")) out.push(`${name} is ${o.now} right now.`);
+  if (/\b(rise|rises|set|sets|highest|best|when|tonight)\b/.test(s)) {
+    if (has("rises_sets")) out.push(`Rises · sets: ${o.rises_sets}.`);
+    else if (has("rises") || has("sets")) out.push(`It rises at ${o.rises ?? "—"} and sets at ${o.sets ?? "—"}.`);
+    if (has("highest_next")) out.push(`Highest next: ${o.highest_next}.`);
+  }
+  if (/\b(far|distance|away|light.?years?|close|near)\b/.test(s)) {
+    if (has("distance_light_years")) out.push(`${name} is about ${o.distance_light_years} light-years away${has("light_left") ? `; the light you see left it ${o.light_left}` : ""}.`);
+    else if (has("distance")) out.push(`${name} is ${o.distance} away${has("light_travel_time") ? `; its light takes ${o.light_travel_time} to reach you` : ""}.`);
+  }
+  if (/\b(big|size|large|huge|radius|wide|compared?)\b/.test(s) && has("estimated_radius_suns"))
+    out.push(`It is roughly ${o.estimated_radius_suns} times as wide as the Sun and gives off about ${o.luminosity_suns} times its light (estimates from its brightness and colour).`);
+  if (/\b(hot|temperature|colou?r|blue|red|white)\b/.test(s) && has("surface_temperature_K")) out.push(`Its surface is about ${o.surface_temperature_K} K, which is why it looks ${o.colour}.`);
+  if (/\b(bright|brightness|magnitude)\b/.test(s) && has("magnitude")) out.push(`It shines at magnitude ${o.magnitude}.`);
+  return out.length ? out.join(" ") : null;
+}
+
+/** An answer straight from the facts, or null when they don't cover the question. */
+export function factsAnswer(action: Action, f: Facts, question = ""): string | null {
+  const la = f.looking_at as Record<string, unknown> | undefined;
+  if (la && question) return cardAnswer(question, la);
+  const t = templateAnswer(action, f, question);
+  return t.startsWith("I can't answer") ? null : t;
+}
+
 /** A plain-words answer straight from the facts, for when no model is available. */
-export function templateAnswer(action: Action, f: Facts): string {
+export function templateAnswer(action: Action, f: Facts, question = ""): string {
+  const la = f.looking_at as Record<string, unknown> | undefined;
+  if (la && question) { const a = cardAnswer(question, la); if (a) return a; }
   const body = f.body as { name: string; altitude_deg: number; direction: string; above_horizon: boolean; magnitude: number } | undefined;
   if (body && (action.intent === "where" || action.intent === "explain" || action.intent === "travel")) {
     if (!body.above_horizon) return `${body.name} is below the horizon right now${f.next_rise ? `; it rises at ${f.next_rise}` : ""}.`;
