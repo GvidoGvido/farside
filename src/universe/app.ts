@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { Annotator, type AnnotationTarget } from './annotate.js';
 import { darkness, nakedEyeLimit } from '../engine/sky';
-import { landscape } from './landscape.js';
+import { groundPhoto } from './ground-photo.js';
+import { earthTiles, type EarthTiles } from './earth-tiles.js';
 import { weatherClouds } from './weather-clouds.js';
 import { getForecast, classify, trend, hourAt, type Forecast } from '../engine/weather';
 import { position as enginePos } from '../engine/sky';
@@ -48,7 +49,9 @@ export class ParallaxSystem extends createSystem({}) {
   /** Farside: the photo-style label layer over the sky (screen space). */
   annot!: Annotator;
   private eyeLimit = 5; private eyeT = -99; private sunAltNow = -30;
-  private land = landscape();
+  private land = groundPhoto();
+  /** Google Photorealistic 3D Tiles of where you are (when there is a Maps key); the photo ground until they load. */
+  private earth: EarthTiles | null = null; private mapsKey: string | null = null; private earthAt = ''; private visKm = 30; private ascentM = 0;
   /** Farside: forecast clouds where they really are (Open-Meteo, 25 points around you). */
   wx = weatherClouds(); wxOn = true; private wxT = -99; private wxFetchT = -9999; private wxPos = '';
   private sats: Sat[] = [];
@@ -145,12 +148,8 @@ export class ParallaxSystem extends createSystem({}) {
     this.sky = buildSky(data, tex, px);
     world.scene.add(this.sky.sky, this.sky.local, this.hud, this.dock, this.epoch.hud);
     this.annot = new Annotator(data, this.sky);
-    this.annot.occludes = (w) => this.land.group.visible && this.land.occludes(this.annotTmp.copy(w).transformDirection(this.annotInv));
-    this.annot.onPick = (t: AnnotationTarget) => {
-      // stars, planets, the Moon and satellites open in the universe as well; everything gets a Farside card
-      if (t.kind === 'candidate') this.openName(t.cand.name);
-      window.dispatchEvent(new CustomEvent('farside:inspect', { detail: t }));
-    };
+    this.annot.occludes = (w) => { if (!this.land.group.visible) return false; const d = this.annotTmp.copy(w).transformDirection(this.annotInv); return this.earth?.ready && this.earth.ground !== null ? this.earth.occludes(d) : this.land.occludes(d); };
+    this.annot.onPick = (t: AnnotationTarget) => this.pick(t);
     // ambience
     this.mw = milkyWay(ctx.tex.milkyway); this.sky.sky.add(this.mw.mesh);
     this.mwVol = isPhone() ? milkyWayVolume(ctx.tex.milkyway, 12000, 1800) : milkyWayVolume(ctx.tex.milkyway); this.sky.sky.add(this.mwVol.pts, this.mwVol.dust);
@@ -239,6 +238,11 @@ export class ParallaxSystem extends createSystem({}) {
     return true;
   }
   /** Where the open object is drawn on screen: centre and radius in CSS px (Saturn's rings reach `ring` × r). */
+  /** Opens a thing as if its label were clicked: stars, planets, the Moon and satellites also open in the universe. */
+  pick(t: AnnotationTarget) {
+    if (t.kind === 'candidate') this.openName(t.cand.name);
+    window.dispatchEvent(new CustomEvent('farside:inspect', { detail: t }));
+  }
   objectOnScreen(): { x: number; y: number; r: number; ring: number } | null {
     const ins = this.inspect; if (!ins) return null;
     const cam = ctx.world.camera as THREE.PerspectiveCamera, f = (innerHeight / 2) / Math.tan((cam.fov * DEG) / 2);
@@ -290,7 +294,28 @@ export class ParallaxSystem extends createSystem({}) {
     const d = this.now();
     if (t - this.wxT > (this.lapse ? 0.2 : 10)) { this.wxT = t; this.wx.setTime(d); this.labelClouds(this.wx.forecast!, d); }
     const sl = this.lightsLocal(t);
-    this.wx.update(this.sunAltNow, sl.sun, sl.moon, this.moonLit, ar ? 0.75 : 1);
+    this.wx.update(this.sunAltNow, sl.sun, sl.moon, this.moonLit, ar ? 0.75 : 1, THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1));
+  }
+  /** Your real surroundings from Google's 3D tiles: created for your position (again if you move), drawn each frame. */
+  private tickEarth(t: number) {
+    if (this.mapsKey === null) { let k = (import.meta.env.VITE_MAPS_KEY as string | undefined) || ''; try { k = localStorage.getItem('fs-maps-key') || k; } catch { /* blocked */ } this.mapsKey = k; }
+    const key = this.mapsKey;
+    if (!key || ctx.world.session) { if (this.earth) this.earth.quad.visible = false; this.land.show(true); return; }
+    const at = `${ctx.obs.lat.toFixed(3)},${ctx.obs.lon.toFixed(3)}`;
+    if (at !== this.earthAt) {
+      this.earthAt = at;
+      if (this.earth) { ctx.world.scene.remove(this.earth.quad); this.earth.hideCredit(); this.earth.tiles.dispose(); }
+      this.earth = earthTiles(ctx.world.renderer, key, ctx.obs.lat, ctx.obs.lon);
+      ctx.world.scene.add(this.earth.quad);
+      (window as unknown as { __earth?: EarthTiles }).__earth = this.earth;
+    }
+    const e = this.earth!, cam = ctx.world.camera as THREE.PerspectiveCamera, sl = this.lightsLocal(t);
+    const show = this.land.group.visible || (this.groundOn && this.unfold < 0.3 && !ctx.world.session);
+    const camLocal = this.sky.local.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(cam.getWorldQuaternion(new THREE.Quaternion()));
+    e.setUp(this.ascentM);
+    e.update(cam, camLocal, { visible: show, sunAlt: this.sunAltNow, sunDir: sl.sun, moonDir: sl.moon, moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), visKm: this.visKm });
+    if (!show) e.hideCredit();
+    this.land.show(!(e.ready && e.ground !== null));
   }
   /** The Sun and Moon in the horizon frame (turned by the alignment yaw), and the Moon's lit fraction. */
   private lightsLocal(t: number) {
@@ -332,7 +357,7 @@ export class ParallaxSystem extends createSystem({}) {
   /** Uses a forecast for the clouds, their labels and the guide (also a test hook). */
   useForecast(f: Forecast | null) {
     this.wx.setForecast(f, this.now()); this.cloudHour = -1; this.wxT = -99;
-    if (f) { const h = f.hours[0][hourAt(f, this.now()).i]; this.land.setGround(h.snowDepth ?? 0, h.t); }
+    if (f) { const h = f.hours[0][hourAt(f, this.now()).i]; this.land.setGround(h.snowDepth ?? 0, h.t); this.visKm = (h.visibilityM || 30000) / 1000; }
     window.dispatchEvent(new CustomEvent('farside:weather', { detail: f }));
   }
   /** Switches the forecast clouds on or off (Layers). */
@@ -1132,8 +1157,11 @@ export class ParallaxSystem extends createSystem({}) {
   private ambience(t: number, q: THREE.Quaternion) {
     const ar = !!ctx.world.session || this.phone;
     this.mw.mat.uniforms.uHeadY.value = this.head.y; this.mw.mat.uniforms.uTime.value = t;
-    this.mw.mat.uniforms.uGain.value = (ar ? (this.deep ? 0.36 : 0.22) : (this.deep ? 0.78 : 0.56)) * (0.93 + 0.07 * Math.sin(t * 0.42));
-    for (const [i, m] of this.mwVol.mats.entries()) { m.uniforms.uPx.value = ctx.px; m.uniforms.uHeadY.value = this.head.y; m.uniforms.uI.value = i === 0 ? (ar ? 0.55 : 1) * (this.deep ? 1.3 : 1) : (ar ? 0 : 0.2); } // no dark dust over a real room
+    // under the real sky, daylight and twilight wash out the Milky Way, the deep field and the motes (3D space keeps them)
+    const dark = ar || this.unfold > 0.3 ? 1 : THREE.MathUtils.smoothstep(-this.sunAltNow, 3, 15);
+    this.dustFx.pts.visible = this.unfold > 0.3 || ar;
+    this.mw.mat.uniforms.uGain.value = (ar ? (this.deep ? 0.36 : 0.22) : (this.deep ? 0.78 : 0.56)) * (0.93 + 0.07 * Math.sin(t * 0.42)) * dark;
+    for (const [i, m] of this.mwVol.mats.entries()) { m.uniforms.uPx.value = ctx.px; m.uniforms.uHeadY.value = this.head.y; m.uniforms.uI.value = (i === 0 ? (ar ? 0.55 : 1) * (this.deep ? 1.3 : 1) : (ar ? 0 : 0.2)) * dark; } // no dark dust over a real room
     for (const [i, n] of this.neb.items.entries()) {
       const locked = this.lock?.kind === 'dso' && this.lock.index === i;
       const target = locked ? (this.inspect ? 0.6 : 1.1) : this.deep ? 0.7 : n.photo ? 0.42 : 0.32;
@@ -1141,10 +1169,10 @@ export class ParallaxSystem extends createSystem({}) {
       n.mat.uniforms.uTime.value = t;
     }
     this.dustFx.mat.uniforms.uTime.value = t; this.dustFx.mat.uniforms.uPx.value = ctx.px;
-    this.field.mat.uniforms.uTime.value = t; this.field.mat.uniforms.uPx.value = ctx.px; this.field.mat.uniforms.uI.value = ar ? 0.6 : 1;
+    this.field.mat.uniforms.uTime.value = t; this.field.mat.uniforms.uPx.value = ctx.px; this.field.mat.uniforms.uI.value = (ar ? 0.6 : 1) * dark;
     for (const m of this.clouds.mats) { m.uniforms.uTime.value = t; m.uniforms.uI.value = (ar ? 0.45 : 1) * (this.deep ? 1.4 : 1); }
     if (this.dustFx.pts.position.distanceTo(this.head) > 2.5) this.dustFx.pts.position.copy(this.head);
-    this.glowFx.mat.uniforms.uTime.value = t; this.glowFx.mat.uniforms.uI.value = (ar ? 0.6 : 1) * (1 - this.unfold);
+    this.glowFx.mat.uniforms.uTime.value = t; this.glowFx.mat.uniforms.uI.value = (ar ? 0.6 : this.groundOn ? 0.45 : 1) * (1 - this.unfold);
     this.sky.local.visible = this.unfold < 0.4; // in 3D space there is no horizon to stand on
     this.land.group.visible = !ar && this.groundOn && this.unfold < 0.3;
     this.tickWeather(t, ar);
@@ -1152,6 +1180,7 @@ export class ParallaxSystem extends createSystem({}) {
       const sl = this.lightsLocal(t);
       this.land.update(this.sunAltNow, t, { sun: sl.sun, moon: sl.moon, moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1) });
     }
+    this.tickEarth(t);
     // with the countryside as the horizon, Parallax's horizon line would cut through the trees (its ticks stay)
     this.sky.setRing?.(!this.land.group.visible);
     // room dimmer (mixed reality and phone): deeper in 3D space, where you are meant to be out among the stars

@@ -16,6 +16,7 @@
     "@pmndrs/uikit": "1.0.76",
     "@pmndrs/uikit-horizon": "1.0.76",
     "@pmndrs/uikit-lucide": "1.0.76",
+    "3d-tiles-renderer": "0.5.3",
     "astronomy-engine": "2.1.19",
     "firebase": "13.2.0",
     "satellite.js": "6.0.2",

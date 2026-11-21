@@ -78,7 +78,7 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   world.registerSystem(ParallaxSystem);
   world.visibilityState.subscribe((v) => { world.scene.background = v === 'non-immersive' ? new THREE.Color(0x030406) : null; });
 
-  meta.innerHTML = `observer <b id="obs">${obs.label}</b><br><b>${data.meta.count.toLocaleString('en-US')}</b> stars · <b>${data.exo.planets.toLocaleString('en-US')}</b> exoplanets · <b>${data.tle.sats.length}</b> satellites · ephemeris ${data.eph.fetched.slice(0, 10)}<br>HYG v4.1 · NASA Exoplanet Archive · JPL Horizons · CelesTrak · CMB map ESA/Planck Collaboration`;
+  meta.innerHTML = `observer <b id="obs">${obs.label}</b><br><b>${data.meta.count.toLocaleString('en-US')}</b> stars · <b>${data.exo.planets.toLocaleString('en-US')}</b> exoplanets · <b>${data.tle.sats.length}</b> satellites · ephemeris ${data.eph.fetched.slice(0, 10)}<br>HYG v4.1 · NASA Exoplanet Archive · JPL Horizons · CelesTrak · CMB map ESA/Planck Collaboration · ground photo Poly Haven (CC0)`;
   const enter = $('enter') as HTMLButtonElement;
   enter.disabled = false;
   ($('preview') as HTMLButtonElement).disabled = false;

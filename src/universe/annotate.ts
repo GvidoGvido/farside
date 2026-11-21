@@ -88,6 +88,63 @@ export class Annotator {
     this.items.sort((a, b) => b.prio - a.prio);
   }
 
+  // ---------------------------------------------------------------- names → things (for the guide to act on)
+  private names: { key: string; re: RegExp; it: Item; strict: boolean }[] | null = null;
+  private nameIndex() {
+    if (this.names && this.names.length >= this.items.length) return this.names;
+    const out: { key: string; re: RegExp; it: Item; strict: boolean }[] = [];
+    const esc = (k: string) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const add = (key: string, it: Item, strict = false) => { key = key.trim().toLowerCase(); if (key.length >= 3) out.push({ key, re: new RegExp(`(^|[^a-z0-9])${esc(key)}(?![a-z0-9])`, 'i'), it, strict }); };
+    const byId = (id: string) => this.items.find((x) => x.id === id);
+    for (const it of this.items) {
+      if (it.kind === 'cloud') continue;
+      const t = it.target;
+      if (t.kind === 'constellation') { const w = /^(crater|lynx|phoenix|ara|pyxis|lupus|norma|musca|volans|pictor)$/i; add(t.name, it, w.test(t.name)); const en = this.data.cons.cons.find((c) => c.id === t.id)?.name; if (en && en !== t.name) add(en, it, true); }
+      else if (t.kind === 'dso') {
+        const o = t.dso; if (o.name) add(o.name, it, !o.messier); add(o.id, it);
+        if (o.messier) add(`m ${o.messier}`, it), add(`messier ${o.messier}`, it);
+        if (/ (galaxy|nebula|cluster)$/i.test(o.name || '')) add(o.name.replace(/ (galaxy|nebula|cluster)$/i, '') + (/galaxy/i.test(o.name) ? ' galaxy' : ''), it);
+      } else if (it.kind === 'star') add(it.text, it, it.mag > 2.2); // faint stars with word-like names only when capitalised
+      else add(it.text, it);
+    }
+    // what people call things
+    const alias: [string, string][] = [['big dipper', 'c:UMa'], ['plough', 'c:UMa'], ['great bear', 'c:UMa'], ['little dipper', 'c:UMi'], ['orion\'s belt', 'c:Ori'],
+      ['north star', 'Polaris'], ['pole star', 'Polaris'], ['seven sisters', 'M45'], ['the iss', 'ISS'], ['space station', 'ISS'], ['dog star', 'Sirius'],
+      ['southern cross', 'c:Cru'], ['summer triangle', 'Vega'], ['w in the sky', 'c:Cas']];
+    for (const [k, v] of alias) { const it = byId(v) ?? this.items.find((x) => x.text === v || (x.target.kind === 'dso' && x.target.dso.id === v)); if (it) add(k, it); }
+    out.sort((a, b) => b.key.length - a.key.length);
+    this.names = out;
+    return out;
+  }
+  /** Every thing named in a piece of text (longest names first, no overlaps), with where the name is. */
+  mentions(text: string): { target: AnnotationTarget; at: number; len: number; name: string }[] {
+    const found: { target: AnnotationTarget; at: number; len: number; name: string }[] = [];
+    const lower = text.toLowerCase().replace(/[’]/g, "'");
+    for (const n of this.nameIndex()) {
+      const m = n.re.exec(lower); if (!m) continue;
+      const at = m.index + m[1].length, len = n.key.length;
+      if (n.strict && !/^[A-Z]/.test(text.slice(at, at + 1))) continue;
+      if (found.some((f) => at < f.at + f.len && f.at < at + len)) continue;
+      if (found.some((f) => same(f.target, n.it.target))) continue;
+      found.push({ target: n.it.target, at, len, name: text.slice(at, at + len) });
+    }
+    return found.sort((a, b) => a.at - b.at);
+  }
+  /** The first thing named in a question, if any (skipping `except`). */
+  find(text: string, except?: AnnotationTarget | null): AnnotationTarget | null {
+    return this.mentions(text).find((m) => !except || !same(m.target, except))?.target ?? null;
+  }
+  /** Where a target is above your horizon right now: altitude and azimuth (degrees from north), or null. */
+  altAz(t: AnnotationTarget): { alt: number; az: number } | null {
+    const L = this.last, it = this.items.find((x) => same(x.target, t));
+    if (!L || !it) return null;
+    const w = it.dir.clone().transformDirection(it.local ? (L.localM ?? L.skyM) : L.skyM);
+    if (L.localM) w.transformDirection(new THREE.Matrix4().copy(L.localM).invert());
+    return { alt: Math.asin(THREE.MathUtils.clamp(w.y, -1, 1)) / DEG, az: ((Math.atan2(w.x, -w.z) / DEG) + 360) % 360 };
+  }
+  /** Whether two targets are the same thing. */
+  same(a: AnnotationTarget, b: AnnotationTarget) { return same(a, b); }
+
   /** Cloud labels (directions in the horizon frame), replaced whenever the forecast hour changes. */
   setClouds(list: { id: string; text: string; dir: THREE.Vector3; target: AnnotationTarget }[]) {
     this.items = this.items.filter((x) => x.kind !== 'cloud');

@@ -24,7 +24,20 @@ export type CardContext = {
   show: (t: AnnotationTarget) => void;
   fly: (body: SolarSystemBody) => void;
   close: () => void;
+  /** every thing named in a text, and whether two things are the same (the annotator's index) */
+  mentions: (text: string) => { target: AnnotationTarget; at: number; len: number; name: string }[];
+  same: (a: AnnotationTarget, b: AnnotationTarget) => boolean;
+  /** opens another thing (turns the view to it, opens its panel) */
+  open: (t: AnnotationTarget) => void;
+  /** turns the view to where a thing really is in the sky, leaving its panel open */
+  point: (t: AnnotationTarget) => string | null;
 };
+
+// the conversation follows you from one thing to the next: what was said, and a question still to answer there
+let carry: { nodes: Node[]; history: { q: string; a: string }[]; from: string } | null = null;
+let pendingQ: string | null = null;
+/** Questions that compare with another thing stay with this one (the other is context, not a destination). */
+const COMPARE = /\b(compar\w*|than|versus|vs\.?|between|bigger|smaller|closer|farther|further|brighter|dimmer|hotter|colder|older|younger|heavier|near|next to|beside|left of|right of)\b/i;
 
 const LY_PER_PC = 3.261563777;
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -151,7 +164,7 @@ export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "ob
     ];
     const con = LATIN[o.con] ?? o.con;
     const branches: Branch[] = [
-      { k: "What it is", v: o.type },
+      { k: "Now", v: stats[0][1] },
       ...(known ? [{ k: "Its light left", v: lightLeft(known.ly) }, { k: "Distance", v: `${nice(known.ly)} light-years` }] : []),
       ...(o.size && o.size >= 10 ? [{ k: "On the sky", v: o.size >= 30 ? `${r1(o.size / 30)}× the full Moon's width` : `${Math.round((o.size / 30) * 100)}% of the full Moon's width` }] : []),
       ...(eye ? [{ k: "To see it", v: eye === "naked eye" ? "naked eye, from a dark site" : eye }] : []),
@@ -239,10 +252,10 @@ function branchesOverlay(list: Branch[], anchor: () => Anchor | null, onPick: (b
     return { b, el, path, dot, slot: -1, w: 0, h: 0 };
   });
   document.body.append(root);
-  // slots around the object: right and left columns, three rows each, then further up and down
-  const SLOTS: [number, number][] = [[1, -1], [-1, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -2], [-1, -2], [1, 2], [-1, 2]];
+  // two columns beside the object, each stacked by the chips' real heights and centred on it
   let raf = 0, laidFor = "", alive = true, shown = false, settle = 0;
   const blocked = () => [...document.querySelectorAll<HTMLElement>("#appbar > *, .dock > *, #obj-panel")].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0);
+  const lay = new Map<(typeof items)[number], { side: number; dy: number }>();
   const frame = () => {
     if (!alive) return;
     raf = requestAnimationFrame(frame);
@@ -250,30 +263,39 @@ function branchesOverlay(list: Branch[], anchor: () => Anchor | null, onPick: (b
     root.style.opacity = a ? "" : "0";
     if (!a) return;
     const rx = Math.max(10, a.r * a.ring), ry = Math.max(10, a.r * (a.ring > 1 ? 1.15 : 1));
-    const gap = Math.max(56, Math.min(ry * 0.95, 140));
-    // choose slots once the object has settled (it grows in), and again if the window or its size changes
+    // lay out once the object has settled (it grows in), and again if the window or its size changes
     const key = `${innerWidth}x${innerHeight}:${Math.round(a.r / 12)}`;
     if (key !== laidFor && ++settle > 8) {
-      laidFor = key; settle = 0;
-      const taken = new Set<number>(), rects = blocked();
+      laidFor = key; settle = 0; lay.clear();
+      const rects = blocked();
+      for (const it of items) { it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; }
+      const colX = (side: number, w: number) => (side > 0 ? a.x + rx + 64 : a.x - rx - 64 - w);
+      const fits = (side: number, w: number) => { const l = colX(side, w), r = l + w; return l >= 8 && r <= innerWidth - 8 && !rects.some((q) => l < q.right && r > q.left && a.y > q.top && a.y < q.bottom); };
+      const cols: Record<number, typeof items> = { 1: [], [-1]: [] };
+      let next = 1;
       for (const it of items) {
-        it.w = it.el.offsetWidth; it.h = it.el.offsetHeight; it.slot = -1;
-        for (let s = 0; s < SLOTS.length; s++) {
-          if (taken.has(s)) continue;
-          const [side, row] = SLOTS[s], y = a.y + row * gap, x0 = side > 0 ? a.x + rx + 64 : a.x - rx - 64 - it.w;
-          const r = { l: x0 - 6, t: y - it.h / 2 - 8, r: x0 + it.w + 6, b: y + it.h / 2 + 8 };
-          if (r.l < 8 || r.r > innerWidth - 8 || r.t < 64 || r.b > innerHeight - 8) continue;
-          if (rects.some((q) => r.l < q.right && r.r > q.left && r.t < q.bottom && r.b > q.top)) continue;
-          it.slot = s; taken.add(s); break;
+        const order = [next, -next].filter((sd) => fits(sd, it.w));
+        if (!order.length) continue;
+        cols[order[0]].push(it); next = -order[0];
+      }
+      for (const side of [1, -1]) {
+        const col = cols[side], gap = 14;
+        const total = col.reduce((t, it) => t + it.h, 0) + gap * Math.max(0, col.length - 1);
+        let y = Math.max(72 - a.y, Math.min(innerHeight - 12 - a.y - total, -total / 2));
+        for (const it of col) {
+          const dy = y + it.h / 2, l = colX(side, it.w), top = a.y + y;
+          const hit = rects.some((q) => l < q.right && l + it.w > q.left && top < q.bottom && top + it.h > q.top);
+          if (!hit) lay.set(it, { side, dy });
+          y += it.h + gap;
         }
       }
     }
     if (!laidFor) return;
     for (const it of items) {
-      const on = it.slot >= 0;
+      const L = lay.get(it), on = !!L;
       it.el.style.display = on ? "" : "none"; it.path.style.display = it.dot.style.display = on ? "" : "none";
-      if (!on) continue;
-      const [side, row] = SLOTS[it.slot], y = a.y + row * gap;
+      if (!L) continue;
+      const side = L.side, y = a.y + L.dy;
       const ex = a.x + side * (rx + 30), endX = a.x + side * (rx + 58);
       const ang = Math.atan2(y - a.y, ex - a.x), sx = a.x + Math.cos(ang) * (rx + 6), sy = a.y + Math.sin(ang) * (ry + 6);
       it.path.setAttribute("d", `M${sx.toFixed(1)},${sy.toFixed(1)} L${ex.toFixed(1)},${y.toFixed(1)} L${endX.toFixed(1)},${y.toFixed(1)}`);
@@ -296,6 +318,9 @@ export function closeCard(fromUniverse = false) {
   if (fromUniverse && performance.now() - openedAt < 1200) return; // the universe closing the previous object as this one opens
   closeCurrent?.(fromUniverse);
 }
+
+/** Queues a question to be asked in the next object panel that opens (the dock's questions about one thing). */
+export function askOnOpen(q: string) { pendingQ = q; }
 
 /** Opens the object: branches in the sky, the panel with its data, description and conversation. */
 export function showCard(t: AnnotationTarget, ctx: CardContext) {
@@ -347,8 +372,30 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
     suggest.replaceChildren(...list.slice(0, 3).map((q) => { const b = document.createElement("button"); b.type = "button"; b.textContent = q; b.onclick = () => converse(q); return b; }));
   };
   setSuggest(c.suggest);
-  async function converse(q: string) {
+  /** Goes to another thing, taking the conversation along (and asking `q` there, if given). */
+  function hop(to: AnnotationTarget, q: string | null) {
+    carry = { nodes: Array.from(thread.childNodes), history: history.slice(), from: c.title };
+    pendingQ = q;
+    ctx.open(to);
+  }
+  /** Writes text with every named thing in it as a link that opens it. */
+  function linkify(into: HTMLElement, text: string) {
+    into.replaceChildren();
+    let i = 0;
+    for (const m of ctx.mentions(text)) {
+      if (m.target.kind === "cloud" || ctx.same(m.target, t)) continue;
+      into.append(text.slice(i, m.at));
+      const b = document.createElement("button"); b.type = "button"; b.className = "ref"; b.textContent = text.slice(m.at, m.at + m.len);
+      b.onclick = () => hop(m.target, null);
+      into.append(b); i = m.at + m.len;
+    }
+    into.append(text.slice(i));
+  }
+  async function converse(q: string, stay = false) {
     q = q.trim(); if (!q || busy || !alive) return;
+    // another thing named: the guide goes there (turns the view, opens it) and answers there, unless it is a comparison
+    const other = stay ? null : ctx.mentions(q).map((m) => m.target).find((x) => x.kind !== "cloud" && !ctx.same(x, t));
+    if (other && !COMPARE.test(q)) { hop(other, q); return; }
     busy = true; input.value = ""; suggest.replaceChildren();
     const turn = document.createElement("div"); turn.className = "msg";
     turn.innerHTML = `<div class="you"></div><div class="stage"><span class="ind"></span><span>Understanding</span></div><p class="said"></p><div class="meta"></div><div class="acts"></div>`;
@@ -367,19 +414,32 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
     });
     if (!alive) return;
     turn.querySelector(".stage")?.remove();
-    said.textContent = a.text;
+    linkify(said, a.text);
     meta.textContent = `Answered ${SOURCE_LABEL[a.answered.source]} · ${fmtMs(performance.now() - t0)}`;
     history.push({ q, a: a.text });
-    // the answer can move you: point at it, or go there
-    const target = a.action.target !== "none" ? a.action.target : c.body;
-    if (a.action.intent === "travel" && target) acts.append(btn(`Fly to ${target}`, () => ctx.fly(target as SolarSystemBody)));
-    else if (a.action.intent === "where" || a.action.intent === "rise_set") acts.append(btn("Show me", () => ctx.show(t)));
+    busy = false;
+    // the answer moves you: to the thing it found, to where this one is in the sky, or off into space
+    const intent = a.action.intent, target = a.action.target !== "none" ? a.action.target : c.body;
+    const f = a.facts as { candidates?: { name: string }[]; visible_now?: { name: string }[] };
+    const found = intent === "identify" ? f.candidates?.[0]?.name : intent === "brightest" ? f.visible_now?.[0]?.name : undefined;
+    const foundT = found ? ctx.mentions(found)[0]?.target : undefined;
+    const note = (text: string) => { const n = document.createElement("div"); n.className = "did"; n.textContent = text; acts.append(n); scroll.scrollTop = scroll.scrollHeight; };
+    if (intent === "travel" && target) { note(`Flying to ${target}…`); setTimeout(() => alive && ctx.fly(target as SolarSystemBody), 900); }
+    else if (foundT && !ctx.same(foundT, t)) { note(`Opening ${found}…`); setTimeout(() => alive && hop(foundT, null), 700); }
+    else if (intent === "where" || intent === "rise_set" || intent === "identify") { const w = ctx.point(t); if (w) note(w); }
     scroll.scrollTop = scroll.scrollHeight;
     setSuggest(c.suggest.filter((s) => !history.some((h) => h.q === s)));
-    busy = false;
   }
   el.querySelector<HTMLFormElement>(".talk")!.addEventListener("submit", (e) => { e.preventDefault(); converse(input.value); });
   (window as unknown as { __converse?: (q: string) => Promise<void> }).__converse = converse; // test hook
+  // arriving from another thing: the conversation so far comes along, and a question asked there is answered here
+  if (carry) {
+    const k = carry; carry = null;
+    thread.append(...k.nodes); history.push(...k.history);
+    const hopEl = document.createElement("div"); hopEl.className = "hop"; hopEl.textContent = `${k.from} → ${c.title}`; thread.append(hopEl);
+    requestAnimationFrame(() => { scroll.scrollTop = scroll.scrollHeight; });
+  }
+  if (pendingQ) { const q = pendingQ; pendingQ = null; setTimeout(() => converse(q, true), 450); }
 
   // the description, written from the facts
   const desc = el.querySelector<HTMLElement>(".desc")!, src = el.querySelector<HTMLElement>(".desc-src")!;

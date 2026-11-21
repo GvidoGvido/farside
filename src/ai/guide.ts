@@ -171,14 +171,23 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
       on.facts?.(facts);
       const answered = await run(
         async () => {
-          const r = await (opts.chat ? chat : answer).generateContentStream(`Question: ${question}\nFacts (JSON): ${JSON.stringify(facts)}`, { signal: opts.signal });
+          const model = opts.chat ? chat : answer, prompt = `Question: ${question}\nFacts (JSON): ${JSON.stringify(facts)}`;
           let text = "";
           let source: Source = "in_cloud";
-          for await (const chunk of r.stream) {
-            source = chunk.inferenceSource as Source;
-            text += chunk.text();
-            on.text?.(text, source);
+          try {
+            const r = await model.generateContentStream(prompt, { signal: opts.signal });
+            for await (const chunk of r.stream) {
+              source = chunk.inferenceSource as Source;
+              text += chunk.text();
+              on.text?.(text, source);
+            }
+          } catch (e) {
+            // a broken stream (seen now and then from the cloud) gets one plain retry before the no-model fallback
+            if (opts.signal?.aborted) throw e;
+            const r = await model.generateContent(prompt, { signal: opts.signal });
+            source = r.response.inferenceSource as Source; text = r.response.text(); on.text?.(text, source);
           }
+          if (!text.trim()) throw new Error("empty answer");
           return { value: text.trim(), source };
         },
         () => {

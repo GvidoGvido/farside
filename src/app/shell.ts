@@ -5,7 +5,7 @@ import { createGuide, type Source } from "../ai/guide";
 import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
-import { showCard, closeCard, type Anchor } from "./inspect";
+import { showCard, closeCard, askOnOpen, type Anchor } from "./inspect";
 import { classify, hourAt, totalCover, trend, type Forecast } from "../engine/weather";
 import type { AnnotationTarget } from "../universe/annotate.js";
 import type { Data } from "../universe/data.js";
@@ -21,7 +21,13 @@ type Universe = {
   objectOnScreen(): Anchor | null;
   closeObject(): void;
   turnToDir(dir: unknown): boolean;
-  annot: { screenOf(t: AnnotationTarget): { x: number; y: number } | null; dirOf(t: AnnotationTarget): unknown };
+  pick(t: AnnotationTarget): void;
+  annot: {
+    screenOf(t: AnnotationTarget): { x: number; y: number } | null; dirOf(t: AnnotationTarget): unknown;
+    mentions(text: string): { target: AnnotationTarget; at: number; len: number; name: string }[];
+    same(a: AnnotationTarget, b: AnnotationTarget): boolean;
+    altAz(t: AnnotationTarget): { alt: number; az: number } | null;
+  };
 };
 type Obs = { lat: number; lon: number; label: string };
 export type ShellOptions = { obs: Obs; phone: boolean; startAR: () => Promise<boolean>; data: Data };
@@ -143,6 +149,18 @@ export function initShell(opts: ShellOptions) {
       },
       fly: (body) => { const v = universe(); if (!v) return; closeCard(); v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(body), 400); },
       close: () => universe()?.closeObject(),
+      mentions: (text) => universe()?.annot.mentions(text) ?? [],
+      same: (a, b) => universe()?.annot.same(a, b) ?? false,
+      open: (tt) => universe()?.pick(tt),
+      point: (tt) => {
+        const v = universe(); if (!v) return null;
+        const p = v.annot.altAz(tt); if (!p) return null;
+        const name = tt.kind === "candidate" ? tt.cand.name : tt.kind === "dso" ? (tt.dso.name || tt.dso.id) : tt.kind === "constellation" ? tt.name : "it";
+        if (p.alt < 0) return `${name} is below the horizon now, ${Math.round(-p.alt)}° under the ${compass(p.az)} horizon`;
+        if (mode === "ar") return `↗ Turn toward ${compass(p.az)}, ${Math.round(p.alt)}° up`;
+        if (tt.kind === "candidate") v.turnTo(tt.cand.name); else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d); }
+        return `Turned to ${name}: ${Math.round(p.alt)}° up in the ${compass(p.az)}`;
+      },
     });
   });
 }
@@ -209,6 +227,16 @@ let busy = false;
 async function ask(question: string, obs: Obs) {
   question = question.trim();
   if (!question || busy) return;
+  // a question about one thing ("where is Vega?", "tell me about the Pleiades", "take me to Mars" asked on screen):
+  // the guide turns to it, opens it, and the answer continues in its panel, where you can keep talking about it
+  const u0 = universe();
+  const named = u0?.annot.mentions(question).filter((m) => m.target.kind !== "cloud") ?? [];
+  const nearRef = /\b(near|next to|beside|by|left of|right of|above|below)\b/i.test(question);
+  if (u0 && named.length === 1 && !nearRef && !(mode === "space" && /\b(take me|fly|go to|travel|land)\b/i.test(question))) {
+    $("cards").replaceChildren(); document.body.classList.remove("asking");
+    askOnOpen(question); u0.pick(named[0].target);
+    return;
+  }
   busy = true;
   $<HTMLButtonElement>("go").disabled = true;
   document.body.classList.add("asking");
@@ -248,7 +276,15 @@ async function ask(question: string, obs: Obs) {
         c.answer.append(caret);
       },
       done: (a) => {
-        c.answer.textContent = a.text;
+        // every thing named in the answer is a link that opens it
+        const u = universe();
+        c.answer.replaceChildren();
+        { let i = 0; for (const m of u?.annot.mentions(a.text) ?? []) { if (m.target.kind === "cloud") continue; c.answer.append(a.text.slice(i, m.at)); const b = document.createElement("button"); b.type = "button"; b.className = "ref"; b.textContent = a.text.slice(m.at, m.at + m.len); const tt = m.target; b.onclick = () => universe()?.pick(tt); c.answer.append(b); i = m.at + m.len; } c.answer.append(a.text.slice(i)); }
+        // "what's that bright one…": the guide opens what it found
+        const f = a.facts as { candidates?: { name: string }[]; visible_now?: { name: string }[] };
+        const found = a.action.intent === "identify" ? f.candidates?.[0]?.name : a.action.intent === "brightest" ? f.visible_now?.[0]?.name : undefined;
+        const ft = found ? u?.annot.mentions(found)[0]?.target : undefined;
+        if (ft && mode !== "ar") setTimeout(() => universe()?.pick(ft), 1400);
         c.set("answer", "done", "Answer", { text: `${SOURCE_LABEL[a.answered.source]} · ${fmtMs(performance.now() - tFacts)}`, cls: a.answered.source });
         c.sources.hidden = false;
         c.sources.textContent = "Based on: " + (a.facts.sources as string[]).join(" · ") + (a.facts.weather ? " · Weather: Open-Meteo forecast" : "");
