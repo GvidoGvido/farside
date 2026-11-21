@@ -33,6 +33,7 @@ import { STAR as STAR_FACTS } from './facts.js';
 import { giantWorld, warp, travel, distanceShells, type Giant } from './epic.js';
 import { voyage, EGGS, type Voyage } from './voyage.js';
 import { deepTime, poleDir } from './deeptime.js';
+import { firebaseConfig } from '../firebase-config.js';
 
 type Ctx = { world: World; data: Data; tex: Record<string, THREE.Texture>; obs: Observer; px: number };
 let ctx: Ctx;
@@ -298,7 +299,8 @@ export class ParallaxSystem extends createSystem({}) {
   }
   /** Your real surroundings from Google's 3D tiles: created for your position (again if you move), drawn each frame. */
   private tickEarth(t: number) {
-    if (this.mapsKey === null) { let k = (import.meta.env.VITE_MAPS_KEY as string | undefined) || ''; try { k = localStorage.getItem('fs-maps-key') || k; } catch { /* blocked */ } this.mapsKey = k; }
+    // the old tiles path is off (it rendered broken); the real surroundings come back through the atmosphere pipeline
+    if (this.mapsKey === null) { this.mapsKey = ''; void firebaseConfig; }
     const key = this.mapsKey;
     if (!key || ctx.world.session) { if (this.earth) this.earth.quad.visible = false; this.land.show(true); return; }
     const at = `${ctx.obs.lat.toFixed(3)},${ctx.obs.lon.toFixed(3)}`;

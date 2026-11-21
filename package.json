@@ -16,9 +16,13 @@
     "@pmndrs/uikit": "1.0.76",
     "@pmndrs/uikit-horizon": "1.0.76",
     "@pmndrs/uikit-lucide": "1.0.76",
+    "@takram/three-atmosphere": "^0.19.1",
+    "@takram/three-clouds": "^0.7.6",
+    "@takram/three-geospatial": "^0.9.1",
     "3d-tiles-renderer": "0.5.3",
     "astronomy-engine": "2.1.19",
     "firebase": "13.2.0",
+    "postprocessing": "^6.39.6",
     "satellite.js": "6.0.2",
     "three": "npm:super-three@0.181.0"
   },
