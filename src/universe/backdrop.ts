@@ -50,8 +50,12 @@ class Composite extends Effect {
   }
 }
 
-/** world: 'auto' = Google's tiles, falling back to OpenStreetMap; 'osm' = OpenStreetMap only; 'none' = sky only. */
-export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string; phone: boolean; world?: 'auto' | 'osm' | 'none' }) {
+/**
+ * world: 'auto' = hybrid (OpenStreetMap within NEAR_M, Google's tiles beyond), with fallbacks: Google unavailable →
+ * OpenStreetMap everywhere; OpenStreetMap unavailable → Google everywhere; both → sky only.
+ * 'google' / 'osm' = that one only (still falling back to the other); 'none' = sky only.
+ */
+export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string; phone: boolean; world?: 'auto' | 'google' | 'osm' | 'none' }) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 1, 2e6);
   const worldToECEF = new THREE.Matrix4(), ecefToWorld = new THREE.Matrix4();
@@ -66,7 +70,13 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const draco = new DRACOLoader().setDecoderPath(base('draco/'));
   let failed = false, ready = false, loadedK = 0;
   // the free fallback, and which world is showing
-  let osm: OsmWorld | null = null, source: 'google' | 'osm' | 'none' = 'none';
+  let osm: OsmWorld | null = null, source: 'google' | 'osm' | 'hybrid' | 'none' = 'none';
+  // Google's photogrammetry is made to be seen from the air: from a few metres up, trees and roofs nearby turn to
+  // rubble, while beyond a few hundred metres it is the real skyline. So in the hybrid the street around you is
+  // OpenStreetMap's (clean, exact footprints and heights) and Google's tiles take over beyond this radius.
+  const NEAR_M = 600;
+  let nearOffset = 0; // Google's heights are above the ellipsoid, the terrain's above sea level: the difference here
+  const oSky = new Float32Array(BINS).fill(-1); // the free world's part of the skyline (near buildings in the hybrid)
   let at = { lat: 0, lon: 0 }, googleTimer = 0, skyEye = NaN, skyVer = -1;
   const GOOGLE_WAIT_MS = 20000;
 
@@ -165,7 +175,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   // you is out of view when you look at the horizon. Without it the first coarse tile can be taken for the ground,
   // which lifts the eye, which keeps the street out of view for good (seen in Riga: stuck 95 m up).
   const downCam = new THREE.PerspectiveCamera(120, 1, 1, 1e5); downCam.up.set(0, 0, -1);
-  const skyline = new Float32Array(BINS).fill(-1); let scanBin = 0;
+  const skyline = new Float32Array(BINS).fill(-1); let scanBin = 0; // Google's part of the skyline
   const eye = () => new THREE.Vector3(0, (ground ?? 0) + eyeUp, 0);
   // the street, not the roof or spire you might be standing next to: the lowest of a ring of probes around you
   function probeGround() {
@@ -174,7 +184,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     const hs2: number[] = [];
     for (let i = 0; i < 25; i++) {
       const r = i === 0 ? 0 : [40, 90, 150][(i - 1) % 3], a = (i / 24) * Math.PI * 2 * 2.618;
-      ray.set(new THREE.Vector3(Math.cos(a) * r, 1500, Math.sin(a) * r), new THREE.Vector3(0, -1, 0)); ray.far = 4000;
+      ray.set(new THREE.Vector3(Math.cos(a) * r, 1500, Math.sin(a) * r), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 4000;
       const hs = ray.intersectObject(tiles.group, true);
       if (hs.length) hs2.push(hs[hs.length - 1].point.y);
     }
@@ -188,7 +198,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     for (let n = 0; n < 2; n++) {
       const b = scanBin = (scanBin + 7) % BINS, az = (b + 0.5) * DEG;
       let lo = -2 * DEG, hi = 40 * DEG;
-      const hits = (el: number) => { const d = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)); ray.set(eye(), d); ray.far = 6000; return ray.intersectObject(tiles!.group, true).length > 0; };
+      // in the hybrid Google's near tiles are hidden, so they don't count: only what lies beyond the near radius
+      const hits = (el: number) => { const d = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)); ray.set(eye(), d); ray.near = nearShown() ? NEAR_M : 0; ray.far = 6000; const h = ray.intersectObject(tiles!.group, true).length > 0; ray.near = 0; return h; };
       if (!hits(lo)) { skyline[b] = -1; continue; }
       for (let i = 0; i < 9; i++) { const m = (lo + hi) / 2; if (hits(m)) lo = m; else hi = m; }
       skyline[b] = lo;
@@ -198,19 +209,34 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const credit = document.createElement('div'); credit.id = 'map-credit'; credit.hidden = true; document.body.append(credit);
   let creditT = 0;
 
+  /** In the hybrid: the free near world is placed and showing (so Google's near tiles are hidden). */
+  const nearShown = () => source === 'hybrid' && !!osm?.ready && ground !== null;
+  const sph = new THREE.Box3(), sphS = new THREE.Sphere();
+  /** Hides Google's tiles that lie within the near radius (they stay loaded: the ground is still measured on them). */
+  function cutNear() {
+    if (!tiles) return;
+    const on = nearShown();
+    for (const c of tiles.group.children) {
+      if (!on) { c.visible = true; continue; }
+      let s = c.userData.bound as THREE.Sphere | undefined;
+      if (!s) { c.updateWorldMatrix(true, true); sph.setFromObject(c); if (sph.isEmpty()) continue; s = c.userData.bound = sph.getBoundingSphere(sphS).clone(); }
+      c.visible = Math.hypot(s.center.x, s.center.z) + s.radius > NEAR_M + 60;
+    }
+  }
+  function dropOsm() { if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; } oSky.fill(-1); skyEye = NaN; skyVer = -1; }
   function dropGoogle() {
     clearTimeout(googleTimer);
     if (tiles) { scene.remove(tiles.group); tiles.dispose(); tiles = null; }
   }
   function useOsm() {
-    if (osm) return;
-    source = 'osm'; failed = false; ready = false; loadedK = 0; ground = null; skyline.fill(-1); skyEye = NaN; skyVer = -1;
+    dropOsm();
+    source = 'osm'; failed = false; ready = false; loadedK = 0; ground = null; skyline.fill(-1); nearOffset = 0;
     osm = osmWorld(at.lat, at.lon, { onMesh: bindMap });
     scene.add(osm.group);
   }
-  /** Google's tiles can't be had (refused, out of credit, or no answer in time): build the free world instead. */
+  /** Google's tiles can't be had (refused, out of credit, or no answer in time): the free world everywhere instead. */
   function fallBack(why: string) {
-    if (source !== 'google') return;
+    if (source !== 'google' && source !== 'hybrid') return;
     console.info(`[farside] Google 3D tiles unavailable (${why}); showing OpenStreetMap instead`);
     dropGoogle(); useOsm();
   }
@@ -221,14 +247,18 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     Ellipsoid.WGS84.getEastNorthUpVectors(ecef, e, n, u);
     worldToECEF.makeBasis(e, u, n.negate()).setPosition(ecef); ecefToWorld.copy(worldToECEF).invert();
     for (const m of [sky, aerial, clouds] as unknown as { worldToECEFMatrix: THREE.Matrix4 }[]) m.worldToECEFMatrix.copy(worldToECEF);
-    dropGoogle();
-    if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; }
-    ground = null; probeN = 0; skyline.fill(-1); ready = false; failed = false; loadedK = 0; source = 'none';
+    dropGoogle(); dropOsm();
+    ground = null; probeN = 0; skyline.fill(-1); ready = false; failed = false; loadedK = 0; source = 'none'; nearOffset = 0;
     at = { lat, lon };
     const world = opts.world ?? 'auto';
     if (world === 'none') return;
     if (world === 'osm' || !opts.mapsKey) { useOsm(); return; }
-    source = 'google';
+    source = world === 'google' ? 'google' : 'hybrid';
+    if (source === 'hybrid') {
+      osm = osmWorld(lat, lon, { nearOnly: NEAR_M, onMesh: bindMap });
+      osm.group.visible = false; // until Google's ground is known and it can be laid level with it
+      scene.add(osm.group);
+    }
     const t = new TilesRenderer();
     t.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: opts.mapsKey, autoRefreshToken: true }));
     t.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
@@ -239,6 +269,10 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     t.errorTarget = opts.phone ? 10 : 5;
     t.errorFalloff = opts.phone ? 20 : 14; t.errorFalloffDensity = 3e-4;
     t.loadSiblings = false;
+    // the default budget (~0.4 GB) fills before the street around you reaches full detail, and a full cache stops
+    // refining without a word; desktop GPUs can hold more
+    t.lruCache.maxBytesSize = opts.phone ? 0.5e9 : 1.5e9; t.lruCache.minBytesSize = opts.phone ? 0.35e9 : 1.1e9;
+    t.lruCache.maxSize = 20000; t.lruCache.minSize = 15000;
     t.parseQueue.maxJobs = opts.phone ? 6 : 14;
     (t.downloadQueue as unknown as { maxJobsPerOrigin: number }).maxJobsPerOrigin = 48;
     t.group.matrixAutoUpdate = false; t.group.matrix.copy(ecefToWorld); t.group.updateMatrixWorld(true);
@@ -261,13 +295,14 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     get failed() { return failed; },
     /** Which world is showing: Google's 3D tiles, the free OpenStreetMap world, or none. */
     get source() { return source; },
+    nearRadius: NEAR_M,
     get ground() { return ground; },
     place,
     /** True when a direction in the horizon frame is behind buildings, trees or hills. */
     occludes(d: THREE.Vector3) {
       if (loadedK < 0.5) return false;
       const az = ((Math.atan2(d.x, -d.z) / DEG) + 360) % 360, el = Math.asin(THREE.MathUtils.clamp(d.y, -1, 1));
-      const s = skyline[Math.floor(az) % BINS];
+      const i = Math.floor(az) % BINS, s = Math.max(skyline[i], oSky[i]);
       return s > -1 && el < s;
     },
     setWeather(w: Weather | null) {
@@ -315,16 +350,28 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       cu.get('uInvProj')!.value.copy(camera.projectionMatrixInverse); cu.get('uCamWorld')!.value.copy(camera.matrixWorld);
       const ov = clouds.atmosphereOverlay; cu.get('uOverlay')!.value = ov?.map ?? null; cu.get('uHasOverlay')!.value = ov ? 1 : 0;
 
+      // the hybrid's near world: dropped (Google everywhere) if it can't be had, else laid level with Google's ground
+      if (source === 'hybrid' && osm?.failed) { console.info('[farside] OpenStreetMap unavailable; Google tiles near you too'); dropOsm(); source = 'google'; }
+      if (source === 'hybrid' && osm) {
+        const g0 = osm.ground;
+        if (osm.ready && ground !== null && g0 !== null) {
+          nearOffset = ground - g0; osm.group.position.y = nearOffset; osm.group.visible = true;
+          const ey = ground + eyeUp - nearOffset;
+          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer) { oSky.set(osm.skyline(ey)); skyEye = ey; skyVer = osm.version; }
+        }
+      }
       if (tiles) {
         downCam.position.copy(camera.position); downCam.lookAt(camera.position.x, camera.position.y - 1, camera.position.z); downCam.updateMatrixWorld();
         tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer); tiles.update();
-        probeGround(); scanSkyline();
+        probeGround(); scanSkyline(); cutNear();
         if (ready && ground !== null) loadedK = Math.min(1, loadedK + 0.02);
         if (performance.now() - creditT > 1000) {
           creditT = performance.now();
           const text = [...new Set(tiles.getAttributions().map((a) => String(a.value)))].join('; ');
-          credit.hidden = !ready; credit.innerHTML = `<b>Google</b>${text ? ' <span></span>' : ''}`;
-          const sp = credit.querySelector('span'); if (sp) sp.textContent = text;
+          const both = source === 'hybrid' && !!osm;
+          credit.hidden = !ready; credit.innerHTML = `<b>Google</b>${text ? ' <span class="g"></span>' : ''}${both ? ' · <b>OpenStreetMap</b> <span class="o"></span>' : ''}`;
+          const sp = credit.querySelector('span.g'); if (sp) sp.textContent = text;
+          const so = credit.querySelector('span.o'); if (so && osm) so.textContent = osm.attribution.replace('© OpenStreetMap contributors · ', '© contributors · ');
         }
       } else if (osm) {
         if (osm.failed) failed = true;
@@ -333,7 +380,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
           // the skyline is worked out from the terrain and buildings directly (no ray casts), again when the eye
           // moves or new buildings arrive
           const ey = (ground ?? 0) + eyeUp;
-          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer) { skyline.set(osm.skyline(ey)); skyEye = ey; skyVer = osm.version; }
+          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer) { oSky.set(osm.skyline(ey)); skyEye = ey; skyVer = osm.version; }
           loadedK = Math.min(1, loadedK + 0.02);
         }
         if (performance.now() - creditT > 1000) {
@@ -366,11 +413,12 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       if (source === 'osm' && osm) return osm.progress;
       if (source === 'none' || failed) return 1;
       if (!tiles || !ready) return 0.05;
+      const nearP = source === 'hybrid' && osm ? osm.progress : 1;
       const st = (tiles as unknown as { stats: Record<string, number> }).stats;
       const pending = (st.queued ?? 0) + (st.downloading ?? 0) + (st.parsing ?? 0);
       const done = st.loaded ?? 0;
       const k = done / Math.max(1, done + pending);
-      return Math.min(ground === null ? 0.6 : 1, 0.1 + 0.9 * (pending === 0 && done > 50 ? 1 : k));
+      return Math.min(ground === null ? 0.6 : 1, nearP, 0.1 + 0.9 * (pending === 0 && done > 50 ? 1 : k));
     },
     /** Diagnostics: every surface a straight-down ray at (x, z) meets, with what it hit. */
     probe(x = 0, z = 0) {
@@ -380,7 +428,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     debug() {
       const L = clouds.cloudLayers;
-      return { source, at, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
+      return { source, at, nearOffset, hiddenNear: tiles ? tiles.group.children.filter((c) => !c.visible).length : 0, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
         stats: tiles ? { ...(tiles as unknown as { stats: Record<string, number> }).stats } : null, visible: (tiles as unknown as { visibleTiles?: Set<unknown> })?.visibleTiles?.size };
     },
   };

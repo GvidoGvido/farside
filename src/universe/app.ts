@@ -305,9 +305,9 @@ export class ParallaxSystem extends createSystem({}) {
     if (ctx.world.session) { if (this.bd) this.bd.quad.visible = false; return; }
     if (!this.bd) {
       let key = firebaseConfig.apiKey; try { key = localStorage.getItem('fs-maps-key') || key; } catch { /* blocked */ }
-      // ?tiles=0: sky only · ?tiles=osm: the free OpenStreetMap world only (also what shows when Google's tiles can't be had)
+      // default: OpenStreetMap near you, Google's tiles beyond · ?tiles=google / ?tiles=osm: that one only · ?tiles=0: sky only
       const q = new URLSearchParams(location.search).get('tiles');
-      this.bd = backdrop(ctx.world.renderer, { mapsKey: key, phone: isPhone(), world: q === '0' ? 'none' : q === 'osm' ? 'osm' : 'auto' });
+      this.bd = backdrop(ctx.world.renderer, { mapsKey: key, phone: isPhone(), world: q === '0' ? 'none' : q === 'osm' ? 'osm' : q === 'google' ? 'google' : 'auto' });
       ctx.world.scene.add(this.bd.quad);
       (window as unknown as { __bd?: Backdrop }).__bd = this.bd;
       if (this.wx.forecast) this.useForecast(this.wx.forecast);

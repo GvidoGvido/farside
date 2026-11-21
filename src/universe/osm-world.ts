@@ -161,7 +161,7 @@ const srgb = (r: number, g: number, b: number) => new THREE.Color().setRGB(r, g,
 const GRASS = srgb(0.25, 0.3, 0.18), FOREST = srgb(0.16, 0.21, 0.13), ROCK = srgb(0.42, 0.4, 0.37), SNOW = srgb(0.88, 0.9, 0.94), WATER = srgb(0.08, 0.12, 0.15);
 const hash = (x: number, y: number) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
 
-function levelMesh(L: Level, inner: Level | null) {
+function levelMesh(L: Level, inner: Level | null, clip = 0) {
   const { n, step, half, h } = L;
   const pos = new Float32Array(n * n * 3), col = new Float32Array(n * n * 3), c = new THREE.Color();
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -182,18 +182,19 @@ function levelMesh(L: Level, inner: Level | null) {
   for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
     const x = -half + i * step, z = -half + j * step;
     if (hole > 0 && x >= -hole && x + step <= hole && z >= -hole && z + step <= hole) continue; // the inner ring draws this
+    if (clip > 0 && Math.hypot(x + step / 2, z + step / 2) > clip) continue; // near-only: Google draws beyond
     const a = j * n + i, b = a + 1, d = a + n, e = d + 1;
     idx.push(a, d, b, b, d, e);
   }
   // a skirt hanging under the edge of the ring, so the seam with the coarser ring outside can't open a crack to the sky
-  const skirt = step * 12, edge: number[] = [];
+  const skirt = clip > 0 ? 0 : step * 12, edge: number[] = [];
   for (let i = 0; i < n - 1; i++) edge.push(i);
   for (let j = 0; j < n - 1; j++) edge.push(j * n + n - 1);
   for (let i = n - 1; i > 0; i--) edge.push((n - 1) * n + i);
   for (let j = n - 1; j > 0; j--) edge.push(j * n);
   const P = Array.from(pos), C = Array.from(col), base = n * n;
-  edge.forEach((k) => { P.push(pos[k * 3], pos[k * 3 + 1] - skirt, pos[k * 3 + 2]); C.push(col[k * 3], col[k * 3 + 1], col[k * 3 + 2]); });
-  for (let e = 0; e < edge.length; e++) {
+  if (skirt > 0) edge.forEach((k) => { P.push(pos[k * 3], pos[k * 3 + 1] - skirt, pos[k * 3 + 2]); C.push(col[k * 3], col[k * 3 + 1], col[k * 3 + 2]); });
+  for (let e = 0; skirt > 0 && e < edge.length; e++) {
     const a = edge[e], b = edge[(e + 1) % edge.length], a2 = base + e, b2 = base + ((e + 1) % edge.length);
     idx.push(a, b, a2, b, b2, a2);
   }
@@ -238,7 +239,9 @@ const ofmTemplate = () => (tileTemplate ??= fetch(OFM_INDEX).then((r) => r.json(
 
 // ---------------------------------------------------------------- the world
 
-export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: number; onMesh?: (m: THREE.Mesh) => void } = {}) {
+/** nearOnly (metres): only the ground and buildings within this radius, for laying under Google's tiles beyond it. */
+export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: number; nearOnly?: number; onMesh?: (m: THREE.Mesh) => void } = {}) {
+  const near = opts.nearOnly ?? 0;
   const group = new THREE.Group(); group.name = 'osm-world';
   const ac = new AbortController();
   const levels: Level[] = [];
@@ -260,7 +263,7 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
 
   async function loadBuildings() {
     const tpl = await ofmTemplate(); if (!tpl || disposed) return;
-    const halfM = (opts.buildingsKm ?? 2.5) * 1000;
+    const halfM = near > 0 ? near + 100 : (opts.buildingsKm ?? 2.5) * 1000;
     const a = toLatLon(lat0, lon0, -halfM, -halfM), b = toLatLon(lat0, lon0, halfM, halfM);
     const t0 = lonLatToTile(a.lon, a.lat, BUILD_Z), t1 = lonLatToTile(b.lon, b.lat, BUILD_Z);
     const xs: number[] = [], ys: number[] = [];
@@ -299,6 +302,7 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
         const pts = r.map((p) => { const ll = tileToLonLat(tx + p.x / E, ty + p.y / E, BUILD_Z); return toLocal(lat0, lon0, ll.lat, ll.lon); });
         let cx = 0, cz = 0, lo = Infinity;
         for (const p of pts) { cx += p.x / pts.length; cz += p.z / pts.length; const g = heightAt(p.x, p.z); if (g !== null && g < lo) lo = g; }
+        if (near > 0 && Math.hypot(cx, cz) > near) continue;
         const g0 = heightAt(cx, cz); if (g0 === null) continue;
         const fall = drop(Math.hypot(cx, cz));
         const base = (min > 0 ? g0 + min : Math.min(lo, g0) - 1) - fall, top = g0 + height - fall;
@@ -312,11 +316,11 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
 
   (async () => {
     // the finest ring first: it is what you see around you and what the ground and buildings stand on
-    for (let k = 0; k < LEVELS.length && !disposed; k++) {
+    for (let k = 0; k < (near > 0 ? 1 : LEVELS.length) && !disposed; k++) {
       const L = await loadLevel(lat0, lon0, LEVELS[k], ac.signal, tick);
       if (disposed) return;
       levels.push(L);
-      add(levelMesh(L, k > 0 ? levels[k - 1] : null));
+      add(levelMesh(L, k > 0 ? levels[k - 1] : null, near));
       if (k === 0) { ready = true; void loadBuildings(); }
     }
   })().catch(() => { failed = !ready; });
@@ -332,7 +336,7 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
     /** Street level under you, in the horizon frame. */
     get ground() { return ready ? Math.max(heightAt(0, 0) ?? 0, 0) : null; },
     heightAt,
-    skyline: (eyeY: number) => skylineFrom(heightAt, eyeY, buildings),
+    skyline: (eyeY: number) => skylineFrom(heightAt, eyeY, buildings, near > 0 ? near : undefined),
     dispose() {
       disposed = true; ac.abort();
       group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } });
