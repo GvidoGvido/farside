@@ -179,6 +179,10 @@ async function loadLevel(lat0: number, lon0: number, spec: (typeof LEVELS)[numbe
 
 const srgb = (r: number, g: number, b: number) => new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
 const GRASS = srgb(0.25, 0.3, 0.18), FOREST = srgb(0.16, 0.21, 0.13), ROCK = srgb(0.42, 0.4, 0.37), SNOW = srgb(0.88, 0.9, 0.94), WATER = srgb(0.08, 0.12, 0.15);
+// light baked into the free world's colours (the backdrop doesn't re-light: Google's photos carry their own):
+// a soft key from the south-west, high, and sky light from above
+const KEY = new THREE.Vector3(-0.45, 0.75, 0.48).normalize();
+const shade = (nx: number, ny: number, nz: number) => 0.55 + 0.3 * Math.max(0, nx * KEY.x + ny * KEY.y + nz * KEY.z) + 0.15 * Math.max(0, ny);
 const hash = (x: number, y: number) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
 
 function levelMesh(L: Level, inner: Level | null, clip = 0) {
@@ -196,6 +200,7 @@ function levelMesh(L: Level, inner: Level | null, clip = 0) {
       if (hv > 2400) c.lerp(SNOW, THREE.MathUtils.smoothstep(hv, 2400, 3000) * (1 - THREE.MathUtils.smoothstep(slope, 0.6, 1.0)));
       c.multiplyScalar(0.85 + 0.3 * hash(i, j));
     }
+    { const nx = -gx / (2 * step), nz = -gz / (2 * step), l = Math.hypot(nx, 1, nz); c.multiplyScalar(shade(nx / l, 1 / l, nz / l)); }
     col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b;
   }
   const idx: number[] = [], hole = inner ? inner.half : -1;
@@ -236,12 +241,17 @@ const WHITE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 function buildingMesh(list: { pts: { x: number; z: number }[]; base: number; top: number }[]) {
   const pos: number[] = [], col: number[] = [];
   const push = (x: number, y: number, z: number, c: THREE.Color) => { pos.push(x, y, z); col.push(c.r, c.g, c.b); };
+  const w = new THREE.Color(), rf = new THREE.Color();
   list.forEach((bl, bi) => {
-    const wall = WALLS[bi % WALLS.length], roof = ROOFS[(bi * 7) % ROOFS.length], p = bl.pts;
+    const wall = WALLS[bi % WALLS.length], p = bl.pts;
+    const roof = rf.copy(ROOFS[(bi * 7) % ROOFS.length]).multiplyScalar(shade(0, 1, 0));
     for (let i = 0; i < p.length; i++) {
       const a = p[i], b = p[(i + 1) % p.length];
-      push(a.x, bl.base, a.z, wall); push(b.x, bl.base, b.z, wall); push(b.x, bl.top, b.z, wall);
-      push(a.x, bl.base, a.z, wall); push(b.x, bl.top, b.z, wall); push(a.x, bl.top, a.z, wall);
+      // each wall shaded by the way it faces (either side: rings may wind either way)
+      const ex = b.x - a.x, ez = b.z - a.z, el = Math.hypot(ex, ez) || 1;
+      const wl = w.copy(wall).multiplyScalar(Math.max(shade(ez / el, 0, -ex / el), shade(-ez / el, 0, ex / el)) * 0.9);
+      push(a.x, bl.base, a.z, wl); push(b.x, bl.base, b.z, wl); push(b.x, bl.top, b.z, wl);
+      push(a.x, bl.base, a.z, wl); push(b.x, bl.top, b.z, wl); push(a.x, bl.top, a.z, wl);
     }
     const tri = THREE.ShapeUtils.triangulateShape(p.map((q) => new THREE.Vector2(q.x, q.z)), []);
     for (const t of tri) for (const k of t) push(p[k].x, bl.top, p[k].z, roof);

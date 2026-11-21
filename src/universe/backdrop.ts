@@ -102,7 +102,11 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   composer.autoRenderToScreen = false;
   composer.addPass(new RenderPass(scene, camera));
   const normalPass = new NormalPass(scene, camera); composer.addPass(normalPass);
-  aerial.normalBuffer = normalPass.texture; aerial.sunLight = true; aerial.skyLight = true;
+  aerial.normalBuffer = normalPass.texture;
+  // no re-lighting: Google's tiles are photographs with daylight shading already in them, and lighting them again by
+  // their normals turned every face turned from the light black (trees and roofs became black rubble at night). The
+  // free world's meshes carry their own shading instead (osm-world.ts). The atmosphere, night grade and lights stay.
+  aerial.sunLight = false; aerial.skyLight = false;
   // contact shadow between buildings, in the albedo, so the light has form to work on
   const ssao = new SSAOEffect(camera, normalPass.texture, { worldDistanceThreshold: 3000, worldDistanceFalloff: 1500, worldProximityThreshold: 6, worldProximityFalloff: 3, radius: 0.06, intensity: 2.2, luminanceInfluence: 0, samples: opts.phone ? 9 : 16, rings: 4, bias: 0.02, fade: 0.02, resolutionScale: 0.5 } as never);
   if (!opts.phone) composer.addPass(new EffectPass(camera, ssao));
