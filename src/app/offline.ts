@@ -1,0 +1,133 @@
+// Offline: Farside works with no connection once a place is saved.
+//  · The app itself (code, star and planet data, textures) is kept by a service worker (public/sw.js) after the
+//    first visit of a built version. The narrated voice stays online-only.
+//  · "Save this place" downloads everything the free world needs around a point into the browser's Cache Storage,
+//    under the exact URLs the app asks for, so the service worker serves them when there is no network:
+//    terrain out to 160 km (the mountain skyline), OpenStreetMap buildings within a few km, wider vector tiles for
+//    peaks and place names, a 7-day forecast and the tile index. Google's 3D tiles are never saved (their terms
+//    don't allow it); offline, the free world shows everywhere.
+//  · With no connection the app starts at your GPS fix if there is one, else at the place you saved last.
+import { getForecast, type Forecast } from "../engine/weather";
+import { BUILD_KM, BUILD_Z, OFM_INDEX, ofmTemplate, terrainTileUrls, vectorTileUrls } from "../universe/osm-world";
+
+export const PLACES_CACHE = "farside-places-v1";
+const REGISTRY = "fs-saved-places";
+const PEAKS_Z = 10, PEAKS_KM = 60;
+const forecastKey = (id: string) => `https://farside.invalid/forecast/${id}`;
+
+export type SavedPlace = { id: string; label: string; lat: number; lon: number; savedAt: string; bytes: number; files: number; urls: string[] };
+
+export function savedPlaces(): SavedPlace[] {
+  try { const v = JSON.parse(localStorage.getItem(REGISTRY) || "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function writeRegistry(list: SavedPlace[]) { try { localStorage.setItem(REGISTRY, JSON.stringify(list)); } catch { /* full or blocked */ } }
+
+const km = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => {
+  const r = Math.PI / 180, x = (b.lon - a.lon) * r * Math.cos(((a.lat + b.lat) / 2) * r), y = (b.lat - a.lat) * r;
+  return Math.hypot(x, y) * 6371;
+};
+/** The saved place covering a point (within the saved buildings radius), or null. */
+export function savedAt(lat: number, lon: number, withinKm = BUILD_KM): SavedPlace | null {
+  let best: SavedPlace | null = null, bd = Infinity;
+  for (const p of savedPlaces()) { const d = km(p, { lat, lon }); if (d < bd) { bd = d; best = p; } }
+  return best && bd <= withinKm ? best : null;
+}
+/** The most recently saved place. */
+export function lastSaved(): SavedPlace | null {
+  const l = savedPlaces(); return l.length ? l.reduce((a, b) => (a.savedAt > b.savedAt ? a : b)) : null;
+}
+
+/** The forecast saved with the nearest saved place within 30 km (for when the live one can't be fetched). */
+export async function savedForecastNear(lat: number, lon: number): Promise<Forecast | null> {
+  const p = savedAt(lat, lon, 30); if (!p || !("caches" in self)) return null;
+  const r = await (await caches.open(PLACES_CACHE)).match(forecastKey(p.id));
+  return r ? ((await r.json()) as Forecast) : null;
+}
+
+export type SaveProgress = { done: number; total: number; bytes: number };
+
+/** Downloads everything for offline use around a point. Resolves with the saved place. */
+export async function savePlace(lat: number, lon: number, label: string, onProgress?: (p: SaveProgress) => void): Promise<SavedPlace> {
+  if (!("caches" in self)) throw new Error("This browser can't store data for offline use.");
+  const tpl = await ofmTemplate();
+  if (!tpl) throw new Error("Can't reach the map server right now; try again with a connection.");
+  const urls = [
+    OFM_INDEX,
+    ...terrainTileUrls(lat, lon),
+    ...vectorTileUrls(tpl, lat, lon, BUILD_KM * 1000, BUILD_Z),
+    ...vectorTileUrls(tpl, lat, lon, PEAKS_KM * 1000, PEAKS_Z),
+  ];
+  const unique = [...new Set(urls)];
+  const cache = await caches.open(PLACES_CACHE);
+  const p: SaveProgress = { done: 0, total: unique.length + 1, bytes: 0 };
+  let next = 0, failed = 0;
+  const worker = async () => {
+    while (next < unique.length) {
+      const u = unique[next++];
+      try {
+        const r = await fetch(u, { mode: "cors" });
+        if (r.ok) { const b = await r.clone().arrayBuffer(); p.bytes += b.byteLength; await cache.put(u, r); } else failed++;
+      } catch { failed++; }
+      p.done++; onProgress?.({ ...p });
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  if (failed > unique.length * 0.1) throw new Error(`${failed} of ${unique.length} map files failed; try again with a better connection.`);
+  const id = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  // a week of weather, so the clouds and the AI's "will it be clear?" still work out there
+  const f = await getForecast(lat, lon, { hours: 168, noCache: true });
+  if (f) { const body = JSON.stringify(f); p.bytes += body.length; await cache.put(forecastKey(id), new Response(body, { headers: { "content-type": "application/json" } })); }
+  p.done++; onProgress?.({ ...p });
+  const place: SavedPlace = { id, label, lat, lon, savedAt: new Date().toISOString(), bytes: p.bytes, files: unique.length, urls: unique };
+  writeRegistry([...savedPlaces().filter((x) => x.id !== id), place]);
+  // ask the browser to keep this data even when space runs low
+  try { await navigator.storage?.persist?.(); } catch { /* not offered */ }
+  return place;
+}
+
+/** Removes a saved place; files still used by another saved place stay. */
+export async function removePlace(id: string) {
+  const list = savedPlaces(), gone = list.find((p) => p.id === id); if (!gone) return;
+  const rest = list.filter((p) => p.id !== id), keep = new Set(rest.flatMap((p) => p.urls));
+  if ("caches" in self) {
+    const cache = await caches.open(PLACES_CACHE);
+    await Promise.all(gone.urls.filter((u) => !keep.has(u)).map((u) => cache.delete(u)));
+    await cache.delete(forecastKey(id));
+  }
+  writeRegistry(rest);
+}
+
+export const fmtMB = (b: number) => (b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} kB` : `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB`);
+
+/** Registers the service worker that keeps the app usable offline (built versions only; dev serves live modules). */
+export function registerOffline() {
+  if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+  addEventListener("load", () => { navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((e) => console.warn("[farside] offline support unavailable:", e)); });
+}
+
+/** The "Save this place" button in Layers: shows whether the current place is saved, saves it, or removes it. */
+export function wireSaveButton(b: HTMLButtonElement, place: () => { lat: number; lon: number; label: string }) {
+  const small = b.querySelector("small")!, title = b.querySelector("span")!;
+  let busy = false;
+  const show = () => {
+    if (busy) return;
+    const { lat, lon } = place(), s = savedAt(lat, lon);
+    b.classList.toggle("on", !!s);
+    title.textContent = s ? "Saved for offline" : "Save this place";
+    small.textContent = s ? `${fmtMB(s.bytes)} · ${new Date(s.savedAt).toLocaleDateString()} · tap to remove` : navigator.onLine ? "works with no signal after" : "needs a connection to save";
+  };
+  b.onclick = async () => {
+    if (busy) return;
+    const here = place(), s = savedAt(here.lat, here.lon);
+    if (s) { if (confirm(`Remove the offline data for ${s.label}?`)) { await removePlace(s.id); show(); } return; }
+    if (!navigator.onLine) { small.textContent = "needs a connection to save"; return; }
+    busy = true; title.textContent = "Saving…";
+    try {
+      await savePlace(here.lat, here.lon, here.label.replace(/\s*\((GPS|from your timezone|approx\., from your network)\)$/, ""), (p) => { small.textContent = `${Math.round((p.done / p.total) * 100)}% · ${fmtMB(p.bytes)}`; });
+      busy = false; show();
+    } catch (e) { busy = false; title.textContent = "Save this place"; small.textContent = (e as Error).message; }
+  };
+  show();
+  addEventListener("online", show); addEventListener("offline", show);
+  return show;
+}

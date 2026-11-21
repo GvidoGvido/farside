@@ -6,6 +6,7 @@ import { groundPhoto } from './ground-photo.js';
 import { backdrop, type Backdrop } from './backdrop.js';
 import { weatherClouds } from './weather-clouds.js';
 import { getForecast, classify, trend, hourAt, lowBaseKm, type Forecast } from '../engine/weather';
+import { savedForecastNear } from '../app/offline';
 import { position as enginePos } from '../engine/sky';
 import { createSystem, VisibilityState, type World } from '@iwsdk/core';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
@@ -290,7 +291,7 @@ export class ParallaxSystem extends createSystem({}) {
     const pos = `${ctx.obs.lat.toFixed(2)},${ctx.obs.lon.toFixed(2)}`;
     if ((t - this.wxFetchT > 1800 || pos !== this.wxPos) && t - this.wxFetchT > 20) {
       this.wxFetchT = t; this.wxPos = pos;
-      getForecast(ctx.obs.lat, ctx.obs.lon).then((f) => this.useForecast(f));
+      getForecast(ctx.obs.lat, ctx.obs.lon, { fallback: () => savedForecastNear(ctx.obs.lat, ctx.obs.lon) }).then((f) => this.useForecast(f));
     }
     const show = this.wxOn && !!this.wx.forecast && this.unfold < 0.3 && this.epoch.years === 0;
     this.wx.mesh.visible = show;

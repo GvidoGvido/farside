@@ -40,17 +40,17 @@ export function gridPoints(lat: number, lon: number): Point[] {
 const CACHE = "farside-weather-v2";
 
 /** Fetches (or reuses a cached) forecast. Falls back to the cache when offline; null if there is neither. */
-export async function getForecast(lat: number, lon: number, opts: { maxAgeMin?: number; fetchFn?: typeof fetch } = {}): Promise<Forecast | null> {
+export async function getForecast(lat: number, lon: number, opts: { maxAgeMin?: number; fetchFn?: typeof fetch; hours?: number; noCache?: boolean; fallback?: () => Promise<Forecast | null> } = {}): Promise<Forecast | null> {
   const maxAge = (opts.maxAgeMin ?? 30) * 60000;
   let cached: Forecast | null = null;
   try { cached = JSON.parse(localStorage.getItem(CACHE) || "null"); } catch { /* none */ }
   const near = cached && Math.abs(cached.points[0].lat - lat) < 0.05 && Math.abs(cached.points[0].lon - lon) < 0.05;
-  if (cached && near && Date.now() - Date.parse(cached.fetched) < maxAge) return cached;
+  if (!opts.noCache && cached && near && Date.now() - Date.parse(cached.fetched) < maxAge) return cached;
   const points = gridPoints(lat, lon);
   const q = new URLSearchParams({
     latitude: points.map((p) => p.lat.toFixed(4)).join(","),
     longitude: points.map((p) => p.lon.toFixed(4)).join(","),
-    hourly: HOURLY.join(","), forecast_hours: "48", past_hours: "1", timezone: "auto",
+    hourly: HOURLY.join(","), forecast_hours: String(opts.hours ?? 48), past_hours: "1", timezone: "auto",
   });
   try {
     const r = await (opts.fetchFn ?? fetch)(`https://api.open-meteo.com/v1/forecast?${q}`);
@@ -58,10 +58,12 @@ export async function getForecast(lat: number, lon: number, opts: { maxAgeMin?: 
     const json = await r.json();
     const list = Array.isArray(json) ? json : [json];
     const f: Forecast = { fetched: new Date().toISOString(), source: "Open-Meteo (ECMWF, DWD ICON and others)", points, hours: list.map(toHours), timezone: list[0].timezone };
-    try { localStorage.setItem(CACHE, JSON.stringify(f)); } catch { /* full or blocked */ }
+    if (!opts.noCache) try { localStorage.setItem(CACHE, JSON.stringify(f)); } catch { /* full or blocked */ }
     return f;
   } catch {
-    return cached && near ? cached : null;
+    // offline: the last forecast here, else one saved with the place (days ahead), else nothing
+    if (cached && near) return cached;
+    return opts.fallback ? opts.fallback().catch(() => null) : null;
   }
 }
 

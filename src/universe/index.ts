@@ -9,6 +9,7 @@ import type { Observer } from './astro.js';
 import { isPhone, startPhoneAR } from './phone.js';
 import { initShell } from '../app/shell.js';
 import { setInputMode } from './wording.js';
+import { lastSaved, registerOffline, wireSaveButton } from '../app/offline.js';
 
 // Timezone → approximate observer, used when GPS is declined or unavailable.
 const TZ: Record<string, [number, number, string]> = {
@@ -19,6 +20,9 @@ const TZ: Record<string, [number, number, string]> = {
 };
 function guessObserver(): Observer {
   try { const p = JSON.parse(localStorage.getItem('fs-place') || 'null'); if (p && isFinite(p.lat) && isFinite(p.lon)) return { lat: p.lat, lon: p.lon, label: p.label, source: 'saved' }; } catch { /* none */ }
+  // no connection: start where you saved last (a GPS fix still replaces it, and GPS works offline on phones)
+  const sv = navigator.onLine ? null : lastSaved();
+  if (sv) return { lat: sv.lat, lon: sv.lon, label: `${sv.label} (saved, offline)`, source: 'offline' };
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const hit = TZ[tz];
   if (hit) return { lat: hit[0], lon: hit[1], label: `${hit[2]} (from your timezone)`, source: 'timezone' };
@@ -68,6 +72,7 @@ export function placeSearch(into: HTMLElement, obs: Observer, after?: (label: st
 }
 
 const $ = (id: string) => document.getElementById(id)!;
+registerOffline();
 let ctxObs: Observer;
 const container = $('scene-container') as HTMLDivElement;
 const meta = $('meta');
@@ -170,11 +175,14 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   rd.oninput = () => setRd(+rd.value); setTimeout(() => setRd(+rd.value), 500);
   $('preview').onclick = () => open(false);
   setTimeout(() => { const px = (window as unknown as { __px?: { seeThrough: boolean } }).__px; document.querySelector('#tools [data-id="through"]')?.classList.toggle('on', !!px?.seeThrough); }, 1500);
+  const saveBtn = document.querySelector<HTMLButtonElement>('#tools [data-id="save"]');
   document.querySelectorAll<HTMLButtonElement>('#tools button').forEach((b) => (b.onclick = () => {
     const px = (window as unknown as { __px: { pressDock(id: string): void; toggleClouds(): boolean; toggleSeeThrough(): boolean; seeThrough: boolean } }).__px;
     if (b.dataset.id === 'clouds') { b.classList.toggle('on', px.toggleClouds()); return; } // Farside layers
     if (b.dataset.id === 'place') { const sm = b.querySelector('small') as HTMLElement; placeSearch(sm, ctxObs); return; }
     if (b.dataset.id === 'through') { b.classList.toggle('on', px.toggleSeeThrough()); return; }
+    if (b.dataset.id === 'save') return; // wired by wireSaveButton
     px.pressDock(b.dataset.id!);
   }));
+  if (saveBtn) { const refresh = wireSaveButton(saveBtn, () => ctxObs); document.getElementById('layers-btn')?.addEventListener('click', refresh); }
 })().catch((e) => { console.error(e); fail(e?.message || String(e)); });

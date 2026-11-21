@@ -11,9 +11,10 @@ import Pbf from 'pbf';
 import { VectorTile } from '@mapbox/vector-tile';
 
 const R = 6371008.8, DEG = Math.PI / 180;
-const terrainUrl = (z: number, x: number, y: number) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
-const OFM_INDEX = 'https://tiles.openfreemap.org/planet';
-const BUILD_Z = 14;
+export const terrainUrl = (z: number, x: number, y: number) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+export const OFM_INDEX = 'https://tiles.openfreemap.org/planet';
+export const BUILD_Z = 14;
+export const BUILD_KM = 2.5;
 export const ATTRIBUTION = '© OpenStreetMap contributors · OpenFreeMap · terrain: Mapzen, AWS Open Data';
 
 // ---------------------------------------------------------------- geometry helpers (pure, tested)
@@ -132,12 +133,31 @@ async function terrainTile(z: number, x: number, y: number, signal: AbortSignal)
   } catch { return null; }
 }
 
+/** The tile range (inclusive) covering a square of half-size `half` metres around a point, at zoom z. */
+export function tileRange(lat0: number, lon0: number, half: number, z: number) {
+  const corners = [[-half, -half], [half, -half], [-half, half], [half, half]].map(([x, zz]) => { const p = toLatLon(lat0, lon0, x, zz); return lonLatToTile(p.lon, p.lat, z); });
+  return {
+    x0: Math.floor(Math.min(...corners.map((c) => c.x))), x1: Math.floor(Math.max(...corners.map((c) => c.x))),
+    y0: Math.floor(Math.min(...corners.map((c) => c.y))), y1: Math.floor(Math.max(...corners.map((c) => c.y))),
+  };
+}
+/** Every terrain tile the full free world loads around a point (for saving a place). */
+export function terrainTileUrls(lat0: number, lon0: number) {
+  const out: string[] = [];
+  for (const L of LEVELS) { const r = tileRange(lat0, lon0, L.half, L.z); for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) out.push(terrainUrl(L.z, x, y)); }
+  return out;
+}
+/** Every vector tile at zoom z within `half` metres (buildings at BUILD_Z; peaks and places at lower zooms). */
+export function vectorTileUrls(template: string, lat0: number, lon0: number, half: number, z: number) {
+  const out: string[] = [], r = tileRange(lat0, lon0, half, z);
+  for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) out.push(template.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)));
+  return out;
+}
+
 /** Fetches the tiles under one ring and samples them onto its grid. */
 async function loadLevel(lat0: number, lon0: number, spec: (typeof LEVELS)[number], signal: AbortSignal, tick: (total: number, done: number) => void): Promise<Level> {
   const { z, half, step } = spec, n = Math.round((2 * half) / step) + 1;
-  const corners = [[-half, -half], [half, -half], [-half, half], [half, half]].map(([x, zz]) => { const p = toLatLon(lat0, lon0, x, zz); return lonLatToTile(p.lon, p.lat, z); });
-  const tx0 = Math.floor(Math.min(...corners.map((c) => c.x))), tx1 = Math.floor(Math.max(...corners.map((c) => c.x)));
-  const ty0 = Math.floor(Math.min(...corners.map((c) => c.y))), ty1 = Math.floor(Math.max(...corners.map((c) => c.y)));
+  const { x0: tx0, x1: tx1, y0: ty0, y1: ty1 } = tileRange(lat0, lon0, half, z);
   const W = tx1 - tx0 + 1, H = ty1 - ty0 + 1;
   tick(W * H, 0);
   const tiles: (Float32Array | null)[] = await Promise.all(
@@ -235,7 +255,7 @@ function buildingMesh(list: { pts: { x: number; z: number }[]; base: number; top
 }
 
 let tileTemplate: Promise<string | null> | null = null;
-const ofmTemplate = () => (tileTemplate ??= fetch(OFM_INDEX).then((r) => r.json()).then((j: { tiles?: string[] }) => j.tiles?.[0] ?? null).catch(() => { tileTemplate = null; return null; }));
+export const ofmTemplate = () => (tileTemplate ??= fetch(OFM_INDEX).then((r) => r.json()).then((j: { tiles?: string[] }) => j.tiles?.[0] ?? null).catch(() => { tileTemplate = null; return null; }));
 
 // ---------------------------------------------------------------- the world
 
@@ -263,12 +283,11 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
 
   async function loadBuildings() {
     const tpl = await ofmTemplate(); if (!tpl || disposed) return;
-    const halfM = near > 0 ? near + 100 : (opts.buildingsKm ?? 2.5) * 1000;
-    const a = toLatLon(lat0, lon0, -halfM, -halfM), b = toLatLon(lat0, lon0, halfM, halfM);
-    const t0 = lonLatToTile(a.lon, a.lat, BUILD_Z), t1 = lonLatToTile(b.lon, b.lat, BUILD_Z);
+    const halfM = near > 0 ? near + 100 : (opts.buildingsKm ?? BUILD_KM) * 1000;
+    const r = tileRange(lat0, lon0, halfM, BUILD_Z);
     const xs: number[] = [], ys: number[] = [];
-    for (let x = Math.floor(t0.x); x <= Math.floor(t1.x); x++) xs.push(x);
-    for (let y = Math.floor(t0.y); y <= Math.floor(t1.y); y++) ys.push(y);
+    for (let x = r.x0; x <= r.x1; x++) xs.push(x);
+    for (let y = r.y0; y <= r.y1; y++) ys.push(y);
     // nearest tiles first, so the buildings around you appear before the outskirts
     const c = lonLatToTile(lon0, lat0, BUILD_Z);
     const list = xs.flatMap((x) => ys.map((y) => ({ x, y }))).sort((p, q) => Math.hypot(p.x + 0.5 - c.x, p.y + 0.5 - c.y) - Math.hypot(q.x + 0.5 - c.x, q.y + 0.5 - c.y));

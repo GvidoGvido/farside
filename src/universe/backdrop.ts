@@ -252,7 +252,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     at = { lat, lon };
     const world = opts.world ?? 'auto';
     if (world === 'none') return;
-    if (world === 'osm' || !opts.mapsKey) { useOsm(); return; }
+    // no key, or no connection (Google's tiles can't be saved): the free world, from what was saved for this place
+    if (world === 'osm' || !opts.mapsKey || !navigator.onLine) { useOsm(); return; }
     source = world === 'google' ? 'google' : 'hybrid';
     if (source === 'hybrid') {
       osm = osmWorld(lat, lon, { nearOnly: NEAR_M, onMesh: bindMap });
