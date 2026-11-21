@@ -3,9 +3,9 @@ import * as THREE from 'three';
 import { Annotator, type AnnotationTarget } from './annotate.js';
 import { darkness, nakedEyeLimit } from '../engine/sky';
 import { groundPhoto } from './ground-photo.js';
-import { earthTiles, type EarthTiles } from './earth-tiles.js';
+import { backdrop, type Backdrop } from './backdrop.js';
 import { weatherClouds } from './weather-clouds.js';
-import { getForecast, classify, trend, hourAt, type Forecast } from '../engine/weather';
+import { getForecast, classify, trend, hourAt, lowBaseKm, type Forecast } from '../engine/weather';
 import { position as enginePos } from '../engine/sky';
 import { createSystem, VisibilityState, type World } from '@iwsdk/core';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
@@ -52,7 +52,7 @@ export class ParallaxSystem extends createSystem({}) {
   private eyeLimit = 5; private eyeT = -99; private sunAltNow = -30;
   private land = groundPhoto();
   /** Google Photorealistic 3D Tiles of where you are (when there is a Maps key); the photo ground until they load. */
-  private earth: EarthTiles | null = null; private mapsKey: string | null = null; private earthAt = ''; private visKm = 30; private ascentM = 0;
+  private bd: Backdrop | null = null; private earthAt = ''; private visKm = 30; private ascentM = 0;
   /** Farside: forecast clouds where they really are (Open-Meteo, 25 points around you). */
   wx = weatherClouds(); wxOn = true; private wxT = -99; private wxFetchT = -9999; private wxPos = '';
   private sats: Sat[] = [];
@@ -149,7 +149,7 @@ export class ParallaxSystem extends createSystem({}) {
     this.sky = buildSky(data, tex, px);
     world.scene.add(this.sky.sky, this.sky.local, this.hud, this.dock, this.epoch.hud);
     this.annot = new Annotator(data, this.sky);
-    this.annot.occludes = (w) => { if (!this.land.group.visible) return false; const d = this.annotTmp.copy(w).transformDirection(this.annotInv); return this.earth?.ready && this.earth.ground !== null ? this.earth.occludes(d) : this.land.occludes(d); };
+    this.annot.occludes = (w) => { if (!this.land.group.visible) return false; const d = this.annotTmp.copy(w).transformDirection(this.annotInv); return this.bd?.ready && this.bd.ground !== null ? this.bd.occludes(d) : this.land.occludes(d); };
     this.annot.onPick = (t: AnnotationTarget) => this.pick(t);
     // ambience
     this.mw = milkyWay(ctx.tex.milkyway); this.sky.sky.add(this.mw.mesh);
@@ -298,26 +298,26 @@ export class ParallaxSystem extends createSystem({}) {
     this.wx.update(this.sunAltNow, sl.sun, sl.moon, this.moonLit, ar ? 0.75 : 1, THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1));
   }
   /** Your real surroundings from Google's 3D tiles: created for your position (again if you move), drawn each frame. */
-  private tickEarth(t: number) {
-    // the old tiles path is off (it rendered broken); the real surroundings come back through the atmosphere pipeline
-    if (this.mapsKey === null) { this.mapsKey = ''; void firebaseConfig; }
-    const key = this.mapsKey;
-    if (!key || ctx.world.session) { if (this.earth) this.earth.quad.visible = false; this.land.show(true); return; }
-    const at = `${ctx.obs.lat.toFixed(3)},${ctx.obs.lon.toFixed(3)}`;
-    if (at !== this.earthAt) {
-      this.earthAt = at;
-      if (this.earth) { ctx.world.scene.remove(this.earth.quad); this.earth.hideCredit(); this.earth.tiles.dispose(); }
-      this.earth = earthTiles(ctx.world.renderer, key, ctx.obs.lat, ctx.obs.lon);
-      ctx.world.scene.add(this.earth.quad);
-      (window as unknown as { __earth?: EarthTiles }).__earth = this.earth;
+  private tickEarth(_t: number) {
+    if (ctx.world.session) { if (this.bd) this.bd.quad.visible = false; return; }
+    if (!this.bd) {
+      let key = firebaseConfig.apiKey; try { key = localStorage.getItem('fs-maps-key') || key; } catch { /* blocked */ }
+      if (new URLSearchParams(location.search).get('tiles') === '0') key = '';
+      this.bd = backdrop(ctx.world.renderer, { mapsKey: key, phone: isPhone() });
+      ctx.world.scene.add(this.bd.quad);
+      (window as unknown as { __bd?: Backdrop }).__bd = this.bd;
+      if (this.wx.forecast) this.useForecast(this.wx.forecast);
     }
-    const e = this.earth!, cam = ctx.world.camera as THREE.PerspectiveCamera, sl = this.lightsLocal(t);
-    const show = this.land.group.visible || (this.groundOn && this.unfold < 0.3 && !ctx.world.session);
+    const at = `${ctx.obs.lat.toFixed(3)},${ctx.obs.lon.toFixed(3)}`;
+    if (at !== this.earthAt) { this.earthAt = at; this.bd.place(ctx.obs.lat, ctx.obs.lon); }
+    const cam = ctx.world.camera as THREE.PerspectiveCamera;
+    const visible = !this.phone && this.groundOn && this.unfold < 0.3 && this.epoch.years === 0;
     const camLocal = this.sky.local.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(cam.getWorldQuaternion(new THREE.Quaternion()));
-    e.setUp(this.ascentM);
-    e.update(cam, camLocal, { visible: show, sunAlt: this.sunAltNow, sunDir: sl.sun, moonDir: sl.moon, moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), visKm: this.visKm });
-    if (!show) e.hideCredit();
-    this.land.show(!(e.ready && e.ground !== null));
+    this.bd.update({ visible, camLocal, fov: cam.fov, aspect: cam.aspect, date: this.now(), moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), up: this.ascentM });
+    // the backdrop replaces the photo ground, the old clouds and the airglow while it is on
+    const on = this.bd.quad.visible;
+    this.land.show(!on);
+    if (on) { this.wx.mesh.visible = false; this.glowFx.mesh.visible = false; } else this.glowFx.mesh.visible = true;
   }
   /** The Sun and Moon in the horizon frame (turned by the alignment yaw), and the Moon's lit fraction. */
   private lightsLocal(t: number) {
@@ -359,7 +359,9 @@ export class ParallaxSystem extends createSystem({}) {
   /** Uses a forecast for the clouds, their labels and the guide (also a test hook). */
   useForecast(f: Forecast | null) {
     this.wx.setForecast(f, this.now()); this.cloudHour = -1; this.wxT = -99;
-    if (f) { const h = f.hours[0][hourAt(f, this.now()).i]; this.land.setGround(h.snowDepth ?? 0, h.t); this.visKm = (h.visibilityM || 30000) / 1000; }
+    if (f) { const h = f.hours[0][hourAt(f, this.now()).i]; this.land.setGround(h.snowDepth ?? 0, h.t); this.visKm = (h.visibilityM || 30000) / 1000;
+      this.bd?.setWeather({ low: h.low, mid: h.mid, high: h.high, lowBaseKm: lowBaseKm(h), cape: h.cape, z700: h.z700, z300: h.z300, visibilityM: h.visibilityM, windKmh: h.wind850.kmh, windFrom: h.wind850.from }); }
+    else this.bd?.setWeather(null);
     window.dispatchEvent(new CustomEvent('farside:weather', { detail: f }));
   }
   /** Switches the forecast clouds on or off (Layers). */
