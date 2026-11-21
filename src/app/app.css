@@ -145,6 +145,11 @@ body.preview #film { display: block; }
 body.ar #film::after { background: radial-gradient(ellipse at 50% 45%, transparent 65%, rgba(2, 3, 5, .35) 100%); }
 @keyframes grain { 0% { transform: translate(0, 0); } 20% { transform: translate(-3%, 2%); } 40% { transform: translate(2%, -3%); } 60% { transform: translate(-2%, -1%); } 80% { transform: translate(3%, 3%); } 100% { transform: translate(0, 0); } }
 @media (prefers-reduced-motion: reduce) { #film::before { animation: none; } }
+.a-landmark { font: 500 11px 'Inter Tight', sans-serif; color: #f2ead9; letter-spacing: .02em; padding: 1px 6px; border-radius: 4px; background: rgba(10, 12, 16, .5); white-space: nowrap; }
+.a-landmark::after { content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: 9px; background: rgba(242, 234, 217, .55); }
+.a-landmark.lm-peak::before { content: '▲ '; color: #e9c47c; font-size: 9px; }
+.a-landmark.lm-place { font: 600 10px 'JetBrains Mono', monospace; letter-spacing: .14em; text-transform: uppercase; color: #cfe6f5; }
+.a-landmark.lm-landmark { color: #e8d9c0; font-size: 10.5px; }
 .a-cloud { font: 500 11px 'JetBrains Mono', monospace; color: #e9c47c; letter-spacing: .04em; padding: 2px 7px; border-radius: 99px; background: rgba(20, 16, 8, .45); border: 1px solid rgba(233, 196, 124, .35); }
 
 /* ---------------------------------------------------------------- object panel: data, description, conversation */

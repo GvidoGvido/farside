@@ -301,6 +301,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     /** Which world is showing: Google's 3D tiles, the free OpenStreetMap world, or none. */
     get source() { return source; },
     nearRadius: NEAR_M,
+    /** Terrain heights (above sea level, horizon frame) and your eye on the same scale, once all of it is in. */
+    get terrain() { return osm?.terrainDone && osm.ground !== null ? { heightAt: osm.heightAt, eyeY: osm.ground + eyeUp, key: `${at.lat},${at.lon}` } : null; },
     get ground() { return ground; },
     place,
     /** True when a direction in the horizon frame is behind buildings, trees or hills. */

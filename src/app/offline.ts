@@ -9,10 +9,10 @@
 //  · With no connection the app starts at your GPS fix if there is one, else at the place you saved last.
 import { getForecast, type Forecast } from "../engine/weather";
 import { BUILD_KM, BUILD_Z, OFM_INDEX, ofmTemplate, terrainTileUrls, vectorTileUrls } from "../universe/osm-world";
+import { NEAR_PEAKS_KM, NEAR_PEAKS_Z, PEAKS_KM, PEAKS_Z } from "../universe/landmarks";
 
 export const PLACES_CACHE = "farside-places-v1";
 const REGISTRY = "fs-saved-places";
-const PEAKS_Z = 10, PEAKS_KM = 60;
 const forecastKey = (id: string) => `https://farside.invalid/forecast/${id}`;
 
 export type SavedPlace = { id: string; label: string; lat: number; lon: number; savedAt: string; bytes: number; files: number; urls: string[] };
@@ -56,6 +56,7 @@ export async function savePlace(lat: number, lon: number, label: string, onProgr
     ...terrainTileUrls(lat, lon),
     ...vectorTileUrls(tpl, lat, lon, BUILD_KM * 1000, BUILD_Z),
     ...vectorTileUrls(tpl, lat, lon, PEAKS_KM * 1000, PEAKS_Z),
+    ...vectorTileUrls(tpl, lat, lon, NEAR_PEAKS_KM * 1000, NEAR_PEAKS_Z),
   ];
   const unique = [...new Set(urls)];
   const cache = await caches.open(PLACES_CACHE);

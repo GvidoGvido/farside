@@ -7,6 +7,7 @@ import { backdrop, type Backdrop } from './backdrop.js';
 import { weatherClouds } from './weather-clouds.js';
 import { getForecast, classify, trend, hourAt, lowBaseKm, type Forecast } from '../engine/weather';
 import { savedForecastNear } from '../app/offline';
+import { findLandmarks, dirFor, landmarkPriority, fmtDist, type Landmark } from './landmarks.js';
 import { position as enginePos } from '../engine/sky';
 import { createSystem, VisibilityState, type World } from '@iwsdk/core';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
@@ -301,6 +302,23 @@ export class ParallaxSystem extends createSystem({}) {
     const sl = this.lightsLocal(t);
     this.wx.update(this.sunAltNow, sl.sun, sl.moon, this.moonLit, ar ? 0.75 : 1, THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1));
   }
+  /** Named peaks, towns and landmarks around you (all of them, seen or not); the seen ones are labelled. */
+  landmarks: Landmark[] = [];
+  private lmKey = ''; private lmBusy = false;
+  private tickLandmarks() {
+    const tr = this.bd?.terrain; if (!tr || this.lmBusy || tr.key === this.lmKey) return;
+    this.lmBusy = true; const key = tr.key;
+    findLandmarks(ctx.obs.lat, ctx.obs.lon, tr).then((list) => {
+      this.lmKey = key; this.landmarks = list;
+      // label what you can see: every town and peak in view, landmarks only nearby, at most ~120 on the horizon
+      const shown = list.filter((l) => l.visible && (l.kind !== 'landmark' || l.distM < 2500)).sort((a, b) => landmarkPriority(b) - landmarkPriority(a)).slice(0, 120);
+      this.annot.setLandmarks(shown.map((l) => {
+        const d = dirFor(l.bearing, l.alt);
+        return { id: l.id, text: l.kind === 'peak' && l.elevation ? `${l.name} ${Math.round(l.elevation)}` : l.name, dir: new THREE.Vector3(d.x, d.y, d.z), prio: landmarkPriority(l), target: { kind: 'landmark' as const, lm: l } };
+      }));
+      (window as unknown as { __landmarks?: unknown }).__landmarks = { list,  all: list.length, shown: shown.length, sample: shown.slice(0, 12).map((l) => `${l.kind}:${l.name} ${fmtDist(l.distM)} ${Math.round(l.bearing)}° alt ${l.alt.toFixed(1)}°`) };
+    }).catch(() => { /* no names this time */ }).finally(() => { this.lmBusy = false; });
+  }
   /** Your real surroundings (Google's 3D tiles, or OpenStreetMap when those can't be had): created for your position (again if you move), drawn each frame. */
   private tickEarth(_t: number) {
     if (ctx.world.session) { if (this.bd) this.bd.quad.visible = false; return; }
@@ -314,7 +332,8 @@ export class ParallaxSystem extends createSystem({}) {
       if (this.wx.forecast) this.useForecast(this.wx.forecast);
     }
     const at = `${ctx.obs.lat.toFixed(3)},${ctx.obs.lon.toFixed(3)}`;
-    if (at !== this.earthAt) { this.earthAt = at; this.bd.place(ctx.obs.lat, ctx.obs.lon); }
+    if (at !== this.earthAt) { this.earthAt = at; this.bd.place(ctx.obs.lat, ctx.obs.lon); this.annot.setLandmarks([]); }
+    this.tickLandmarks();
     const cam = ctx.world.camera as THREE.PerspectiveCamera;
     const visible = !this.phone && this.groundOn && this.unfold < 0.3 && this.epoch.years === 0;
     const camLocal = this.sky.local.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(cam.getWorldQuaternion(new THREE.Quaternion()));

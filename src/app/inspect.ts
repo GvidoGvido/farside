@@ -225,6 +225,23 @@ export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "ob
       facts: { object: r.type, kind: "cloud", height_km: r.baseKm, cover_percent: Math.round(r.cover), moving_toward: r.movingTo, speed_kmh: r.speedKmh, may_bring: r.brings, sky_cover_now_percent: t.coverNow, outlook } };
   }
 
+  if (t.kind === "landmark") {
+    const l = t.lm, km = l.distM / 1000;
+    const dist = km < 1 ? `${Math.round(l.distM / 10) * 10} m` : km < 10 ? `${km.toFixed(1)} km` : `${Math.round(km)} km`;
+    const KIND: Record<string, string> = { peak: "Peak", volcano: "Volcano", city: "City", town: "Town", village: "Village", place_of_worship: "Church", castle: "Castle", viewpoint: "Viewpoint", monument: "Monument", tower: "Tower", attraction: "Landmark", hospital: "Hospital", stadium: "Stadium", museum: "Museum" };
+    const kind = KIND[l.sub] ?? (l.kind === "landmark" ? "Landmark" : l.sub);
+    const dir = `${compass(l.bearing)} (${Math.round(l.bearing)}°)`, angle = `${r1(l.alt)}° ${l.alt >= 0 ? "above" : "below"} your horizon`;
+    const stats: [string, string][] = [
+      ["Direction", dir], ["Distance", dist], ["Angle", angle],
+      ...(l.elevation ? ([["Height", `${Math.round(l.elevation).toLocaleString("en-US")} m above sea level`]] as [string, string][]) : []),
+      ["From here", l.visible ? "in view (nothing higher in between)" : "hidden behind higher ground"],
+    ];
+    return { kicker: `${kind} · OpenStreetMap`, title: l.name, stats,
+      branches: [{ k: "Distance", v: dist }, { k: "Direction", v: compass(l.bearing) }, ...(l.elevation ? [{ k: "Height", v: `${Math.round(l.elevation)} m` }] : [])],
+      suggest: l.kind === "peak" ? ["How high is it?", "How far away is it?", "Could I see it in the dark?"] : ["How far away is it?", "What is it?", "Which way is it?"],
+      facts: { object: l.name, kind: kind.toLowerCase(), elevation_m: l.elevation ? Math.round(l.elevation) : undefined, distance: dist, direction: dir, now: `${dir}, ${angle}`, visible_from_here: l.visible, source: "OpenStreetMap" } };
+  }
+
   if (t.kind === "candidate") {
     return { kicker: t.cand.kind === "satellite" ? "Satellite" : t.cand.kind, title: t.cand.name, subtitle: t.cand.sub, stats: [], branches: [],
       suggest: ["When does it pass over next?", "How fast is it going?"], facts: { object: t.cand.name, kind: t.cand.kind } };

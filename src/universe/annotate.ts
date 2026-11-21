@@ -5,15 +5,17 @@ import * as THREE from 'three';
 import type { Data } from './data.js';
 import type { Sky, Candidate } from './sky.js';
 import type { CloudReport } from '../engine/weather';
+import type { Landmark } from './landmarks.js';
 
 export type DsoEntry = { id: string; cat: string; name: string; type: string; ra: number; dec: number; mag: number | null; size: number | null; minor: number | null; pa: number | null; con: string; messier: number | null };
 export type AnnotationTarget =
   | { kind: 'candidate'; cand: Candidate }
   | { kind: 'dso'; dso: DsoEntry }
   | { kind: 'constellation'; id: string; name: string }
-  | { kind: 'cloud'; report: CloudReport; clearsAt: string | null; cloudsAt: string | null; coverNow: number; forecastAt: string; source: string };
+  | { kind: 'cloud'; report: CloudReport; clearsAt: string | null; cloudsAt: string | null; coverNow: number; forecastAt: string; source: string }
+  | { kind: 'landmark'; lm: Landmark };
 
-type Kind = 'planet' | 'moon' | 'sun' | 'star' | 'con' | 'dso' | 'sat' | 'cloud';
+type Kind = 'planet' | 'moon' | 'sun' | 'star' | 'con' | 'dso' | 'sat' | 'cloud' | 'landmark';
 type Item = { id: string; kind: Kind; text: string; dir: THREE.Vector3; prio: number; mag: number; target: AnnotationTarget; local?: boolean };
 
 const DEG = Math.PI / 180;
@@ -153,6 +155,16 @@ export class Annotator {
     for (const [id, n] of this.pool) if (id.startsWith('w:') && !list.some((c) => c.id === id)) { n.el.remove(); this.pool.delete(id); }
   }
 
+  /** Peaks, towns and landmarks on your horizon (directions in the horizon frame), replaced when you move. */
+  setLandmarks(list: { id: string; text: string; dir: THREE.Vector3; prio: number; target: AnnotationTarget }[]) {
+    this.items = this.items.filter((x) => x.kind !== 'landmark');
+    for (const l of list) this.items.push({ ...l, kind: 'landmark', mag: 0, local: true });
+    this.items.sort((a, b) => b.prio - a.prio);
+    this.names = null;
+    const keep = new Set(list.map((l) => l.id));
+    for (const [id, n] of this.pool) if (id.startsWith('lm:') && !keep.has(id)) { n.el.remove(); this.pool.delete(id); }
+  }
+
   private node(it: Item) {
     let n = this.pool.get(it.id);
     if (!n) {
@@ -160,6 +172,7 @@ export class Annotator {
       el.className = 'a a-' + it.kind;
       el.dataset.aid = it.id;
       el.textContent = it.kind === 'dso' ? `‹ ${it.text}` : it.kind === 'cloud' ? `☁ ${it.text}` : it.text;
+      if (it.target.kind === 'landmark') el.classList.add('lm-' + it.target.lm.kind);
       this.el.appendChild(el);
       n = { el, w: el.offsetWidth || it.text.length * 7 + 14, h: el.offsetHeight || 16 };
       this.pool.set(it.id, n);
@@ -217,21 +230,23 @@ export class Annotator {
       if (it.kind === 'con' && !showCon) continue;
       if ((it.kind === 'planet' || it.kind === 'sat' || it.kind === 'moon' || it.kind === 'sun') && 'cand' in it.target && !it.target.cand.visible) continue;
       const d = this.v.copy(it.dir).transformDirection(it.local ? (localM ?? skyM) : skyM);
-      if (!belowHorizon && d.y < -0.005) continue;
+      const lm = it.kind === 'landmark';
+      if (!belowHorizon && d.y < (lm ? -0.35 : -0.005)) continue; // towns in the valley below you are still there
       if (!belowHorizon && !it.local && d.y < 0.35 && this.occludes?.(d)) continue;
       const p = d.clone().multiplyScalar(500).add(camPos).project(cam);
       if (p.z > 1 || p.x < -1.05 || p.x > 1.05 || p.y < -1.05 || p.y > 1.05) continue;
       const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H;
       const n = this.node(it);
       // label sits to the right of the object (centred on constellations)
-      const ox = it.kind === 'con' ? -n.w / 2 : 9, oy = -n.h / 2;
+      // label sits to the right of the object (centred on constellations; above a peak or landmark, on a short stem)
+      const ox = it.kind === 'con' || lm ? -n.w / 2 : 9, oy = lm ? -n.h - 10 : -n.h / 2;
       const x0 = x + ox - 2, y0 = y + oy - 1, x1 = x0 + n.w + 4, y1 = y0 + n.h + 2;
       const big = it.kind === 'planet' || it.kind === 'moon' || it.kind === 'sun' || it.kind === 'cloud';
       if (big ? this.blocked.some((r) => x0 < r.x1 && x1 > r.x0 && y0 < r.y1 && y1 > r.y0) : hit(x0, y0, x1, y1)) continue;
       placed.push({ x0, y0, x1, y1 });
       n.el.style.transform = `translate3d(${(x + ox).toFixed(1)}px, ${(y + oy).toFixed(1)}px, 0)`;
       // fade labels out near the horizon, where they'd sit on the ground
-      n.el.style.opacity = String(THREE.MathUtils.clamp((d.y + 0.01) * 18, 0.25, 1));
+      n.el.style.opacity = lm ? '1' : String(THREE.MathUtils.clamp((d.y + 0.01) * 18, 0.25, 1));
       shown.add(it.id);
     }
     for (const [id, n] of this.pool) n.el.style.display = shown.has(id) ? '' : 'none';
@@ -244,5 +259,6 @@ function same(a: AnnotationTarget, b: AnnotationTarget): boolean {
   if (a.kind === 'dso' && b.kind === 'dso') return a.dso.cat === b.dso.cat;
   if (a.kind === 'constellation' && b.kind === 'constellation') return a.id === b.id;
   if (a.kind === 'cloud' && b.kind === 'cloud') return a.report.layer === b.report.layer;
+  if (a.kind === 'landmark' && b.kind === 'landmark') return a.lm.id === b.lm.id;
   return false;
 }

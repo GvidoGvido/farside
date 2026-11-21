@@ -253,6 +253,8 @@ export function cardAnswer(question: string, o: Record<string, unknown>): string
     out.push(`It is roughly ${o.estimated_radius_suns} times as wide as the Sun and gives off about ${o.luminosity_suns} times its light (estimates from its brightness and colour).`);
   if (/\b(hot|temperature|colou?r|blue|red|white)\b/.test(s) && has("surface_temperature_K")) out.push(`Its surface is about ${o.surface_temperature_K} K, which is why it looks ${o.colour}.`);
   if (/\b(bright|brightness|magnitude)\b/.test(s) && has("magnitude")) out.push(`It shines at magnitude ${o.magnitude}.`);
+  if (/\b(high|tall|height|elevation|altitude)\b/.test(s) && has("elevation_m")) out.push(`${name} rises to ${o.elevation_m} m above sea level.`);
+  if (/\b(which way|direction|where)\b/.test(s) && has("direction") && !out.some((x) => x.includes(String(o.now)))) out.push(`It lies to the ${o.direction}.`);
   return out.length ? out.join(" ") : null;
 }
 

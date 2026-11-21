@@ -276,7 +276,7 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
   const ac = new AbortController();
   const levels: Level[] = [];
   const buildings: Building[] = [];
-  let ready = false, failed = false, version = 0, total = 0, done = 0, disposed = false;
+  let ready = false, failed = false, version = 0, total = 0, done = 0, disposed = false, terrainDone = false;
   const tick = (t: number, d: number) => { total += t; done += d; };
   const add = (m: THREE.Mesh) => { if (disposed) return; group.add(m); opts.onMesh?.(m); version++; };
 
@@ -345,19 +345,24 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
 
   (async () => {
     // the finest ring first: it is what you see around you and what the ground and buildings stand on
-    for (let k = 0; k < (near > 0 ? 1 : LEVELS.length) && !disposed; k++) {
+    // near-only (under Google's tiles) still loads the outer rings' heights, without drawing them: they tell what
+    // a distant peak is hidden behind
+    for (let k = 0; k < LEVELS.length && !disposed; k++) {
       const L = await loadLevel(lat0, lon0, LEVELS[k], ac.signal, tick);
       if (disposed) return;
       levels.push(L);
-      add(levelMesh(L, k > 0 ? levels[k - 1] : null, near));
+      if (near === 0 || k === 0) add(levelMesh(L, k > 0 ? levels[k - 1] : null, near));
       if (k === 0) { ready = true; void loadBuildings(); }
     }
+    terrainDone = true;
   })().catch(() => { failed = !ready; });
 
   return {
     group,
     attribution: ATTRIBUTION,
     get ready() { return ready; },
+    /** Every ring of terrain heights is in (out to 160 km). */
+    get terrainDone() { return terrainDone; },
     get failed() { return failed; },
     /** Changes whenever new meshes arrive (the skyline should be worked out again). */
     get version() { return version; },
