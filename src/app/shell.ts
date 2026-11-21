@@ -92,14 +92,14 @@ export function initShell(opts: ShellOptions) {
       pill.innerHTML = `<span class="dot"></span><span>On-device AI · works offline</span>`;
     } else if (a === "downloadable" || a === "downloading") {
       pill.className = "pill";
-      pill.innerHTML = `<span class="dot"></span><span>Cloud AI ·</span><button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button>`;
+      pill.innerHTML = `<span class="dot"></span><span>Sky data ·</span><button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button>`;
       $("dl").onclick = () => {
         $("dl").textContent = "getting on-device AI…";
         guide.prepare((f) => { const b = document.getElementById("dl"); if (b) b.textContent = `on-device AI ${Math.round(f * 100)}%`; }).then(showAi, showAi);
       };
     } else {
       pill.className = "pill cloud";
-      pill.innerHTML = `<span class="dot"></span><span>${navigator.onLine ? "Cloud AI" : "Offline · sky only"}</span>`;
+      pill.innerHTML = `<span class="dot"></span><span>Sky data only · on-device AI needs Chrome</span>`;
     }
   };
   showAi();

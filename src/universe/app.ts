@@ -300,13 +300,14 @@ export class ParallaxSystem extends createSystem({}) {
     const sl = this.lightsLocal(t);
     this.wx.update(this.sunAltNow, sl.sun, sl.moon, this.moonLit, ar ? 0.75 : 1, THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1));
   }
-  /** Your real surroundings from Google's 3D tiles: created for your position (again if you move), drawn each frame. */
+  /** Your real surroundings (Google's 3D tiles, or OpenStreetMap when those can't be had): created for your position (again if you move), drawn each frame. */
   private tickEarth(_t: number) {
     if (ctx.world.session) { if (this.bd) this.bd.quad.visible = false; return; }
     if (!this.bd) {
       let key = firebaseConfig.apiKey; try { key = localStorage.getItem('fs-maps-key') || key; } catch { /* blocked */ }
-      if (new URLSearchParams(location.search).get('tiles') === '0') key = '';
-      this.bd = backdrop(ctx.world.renderer, { mapsKey: key, phone: isPhone() });
+      // ?tiles=0: sky only · ?tiles=osm: the free OpenStreetMap world only (also what shows when Google's tiles can't be had)
+      const q = new URLSearchParams(location.search).get('tiles');
+      this.bd = backdrop(ctx.world.renderer, { mapsKey: key, phone: isPhone(), world: q === '0' ? 'none' : q === 'osm' ? 'osm' : 'auto' });
       ctx.world.scene.add(this.bd.quad);
       (window as unknown as { __bd?: Backdrop }).__bd = this.bd;
       if (this.wx.forecast) this.useForecast(this.wx.forecast);

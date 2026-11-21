@@ -1,6 +1,8 @@
 // The real world under Farside's sky: a physically based atmosphere and volumetric clouds (Takram's three-geospatial,
 // MIT) over Google's Photorealistic 3D Tiles of where you are. It renders in its own pass, in your horizon frame, and
-// is laid into the main scene as a backdrop: the sky's light and the clouds add over Farside's stars, clouds and
+// is laid into the main scene as a backdrop. When Google's tiles are unavailable (no key, credit used up, refused, or
+// no answer in time) the same scene is built from free sources instead: OpenStreetMap buildings on open terrain
+// (osm-world.ts). It the sky's light and the clouds add over Farside's stars, clouds and
 // buildings hide them (the stars show through by the transmittance written in alpha).
 // Cloud layers follow the live forecast. After dusk the Moon becomes the key light (day-for-night), graded to the
 // eye's cool, desaturated night vision, with town light on the horizon.
@@ -14,6 +16,7 @@ import { Ellipsoid, Geodetic, STBNLoader, DataTextureLoader, parseUint8Array, ra
 import { TilesRenderer } from '3d-tiles-renderer';
 import { GoogleCloudAuthPlugin, GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { osmWorld, type OsmWorld } from './osm-world';
 
 const DEG = Math.PI / 180, BINS = 360;
 const base = (p: string) => `${import.meta.env.BASE_URL}${p}`;
@@ -47,7 +50,8 @@ class Composite extends Effect {
   }
 }
 
-export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string; phone: boolean }) {
+/** world: 'auto' = Google's tiles, falling back to OpenStreetMap; 'osm' = OpenStreetMap only; 'none' = sky only. */
+export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string; phone: boolean; world?: 'auto' | 'osm' | 'none' }) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 1, 2e6);
   const worldToECEF = new THREE.Matrix4(), ecefToWorld = new THREE.Matrix4();
@@ -61,6 +65,10 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   let tiles: TilesRenderer | null = null;
   const draco = new DRACOLoader().setDecoderPath(base('draco/'));
   let failed = false, ready = false, loadedK = 0;
+  // the free fallback, and which world is showing
+  let osm: OsmWorld | null = null, source: 'google' | 'osm' | 'none' = 'none';
+  let at = { lat: 0, lon: 0 }, googleTimer = 0, skyEye = NaN, skyVer = -1;
+  const GOOGLE_WAIT_MS = 20000;
 
   // clouds
   const clouds = new CloudsEffect(camera);
@@ -117,12 +125,13 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   // scatter of lit windows on walls; added in the final pass
   const cityRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
   const cityMat = new THREE.ShaderMaterial({
-    uniforms: { map: { value: null as THREE.Texture | null }, uGroundY: { value: 0 }, uCam: { value: new THREE.Vector3() } },
+    uniforms: { map: { value: null as THREE.Texture | null }, uGroundY: { value: 0 }, uDark: { value: 0 }, uCam: { value: new THREE.Vector3() } },
     vertexShader: 'varying vec3 vW; varying vec2 vUv; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: /* glsl */ `
-      uniform sampler2D map; uniform float uGroundY; uniform vec3 uCam; varying vec3 vW; varying vec2 vUv;
+      uniform sampler2D map; uniform float uGroundY, uDark; uniform vec3 uCam; varying vec3 vW; varying vec2 vUv;
       float hash3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
       void main(){
+        if (uDark > 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; } // bare ground: hides lights behind it, adds none
         vec3 n = normalize(cross(dFdx(vW), dFdy(vW))); if (dot(n, uCam - vW) < 0.0) n = -n;
         vec3 alb = texture2D(map, vUv).rgb;
         float hgt = vW.y - uGroundY, dist = length(uCam - vW);
@@ -142,7 +151,11 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   comp.uniforms.get('uCity')!.value = cityRT.texture;
   const bindMap = (o: THREE.Object3D) => o.traverse((m) => {
     const mesh = m as THREE.Mesh; if (!mesh.isMesh) return;
-    mesh.onBeforeRender = (_r, _s, _c, _g, mat) => { if (mat === cityMat) { cityMat.uniforms.map.value = (mesh.material as THREE.MeshBasicMaterial).map ?? null; cityMat.uniformsNeedUpdate = true; } };
+    mesh.onBeforeRender = (_r, _s, _c, _g, mat) => {
+      if (mat !== cityMat) return;
+      cityMat.uniforms.map.value = (mesh.userData.cityMap as THREE.Texture | undefined) ?? (mesh.material as THREE.MeshBasicMaterial).map ?? null;
+      cityMat.uniforms.uDark.value = mesh.userData.dark ? 1 : 0; cityMat.uniformsNeedUpdate = true;
+    };
   });
 
   // ground and skyline
@@ -181,15 +194,37 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const credit = document.createElement('div'); credit.id = 'map-credit'; credit.hidden = true; document.body.append(credit);
   let creditT = 0;
 
+  function dropGoogle() {
+    clearTimeout(googleTimer);
+    if (tiles) { scene.remove(tiles.group); tiles.dispose(); tiles = null; }
+  }
+  function useOsm() {
+    if (osm) return;
+    source = 'osm'; failed = false; ready = false; loadedK = 0; ground = null; skyline.fill(-1); skyEye = NaN; skyVer = -1;
+    osm = osmWorld(at.lat, at.lon, { onMesh: bindMap });
+    scene.add(osm.group);
+  }
+  /** Google's tiles can't be had (refused, out of credit, or no answer in time): build the free world instead. */
+  function fallBack(why: string) {
+    if (source !== 'google') return;
+    console.info(`[farside] Google 3D tiles unavailable (${why}); showing OpenStreetMap instead`);
+    dropGoogle(); useOsm();
+  }
+
   function place(lat: number, lon: number) {
     const ecef = new Geodetic(radians(lon), radians(lat), 0).toECEF();
     const e = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
     Ellipsoid.WGS84.getEastNorthUpVectors(ecef, e, n, u);
     worldToECEF.makeBasis(e, u, n.negate()).setPosition(ecef); ecefToWorld.copy(worldToECEF).invert();
     for (const m of [sky, aerial, clouds] as unknown as { worldToECEFMatrix: THREE.Matrix4 }[]) m.worldToECEFMatrix.copy(worldToECEF);
-    if (tiles) { scene.remove(tiles.group); tiles.dispose(); tiles = null; }
-    ground = null; probeN = 0; skyline.fill(-1); ready = false; failed = false; loadedK = 0;
-    if (!opts.mapsKey) return;
+    dropGoogle();
+    if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; }
+    ground = null; probeN = 0; skyline.fill(-1); ready = false; failed = false; loadedK = 0; source = 'none';
+    at = { lat, lon };
+    const world = opts.world ?? 'auto';
+    if (world === 'none') return;
+    if (world === 'osm' || !opts.mapsKey) { useOsm(); return; }
+    source = 'google';
     const t = new TilesRenderer();
     t.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: opts.mapsKey, autoRefreshToken: true }));
     t.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
@@ -204,8 +239,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     (t.downloadQueue as unknown as { maxJobsPerOrigin: number }).maxJobsPerOrigin = 48;
     t.group.matrixAutoUpdate = false; t.group.matrix.copy(ecefToWorld); t.group.updateMatrixWorld(true);
     t.addEventListener('load-model', (ev: { scene: THREE.Object3D }) => { ev.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.geometry.attributes.normal) m.geometry.computeVertexNormals(); }); bindMap(ev.scene); });
-    t.addEventListener('load-root-tileset', () => { ready = true; });
-    t.addEventListener('load-error', () => { if (!t.root) failed = true; });
+    t.addEventListener('load-root-tileset', () => { ready = true; clearTimeout(googleTimer); });
+    t.addEventListener('load-error', () => { if (tiles === t && !t.root) fallBack('refused'); });
+    googleTimer = window.setTimeout(() => { if (tiles === t && !ready) fallBack('no answer'); }, GOOGLE_WAIT_MS);
     scene.add(t.group); tiles = t;
   }
 
@@ -218,6 +254,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     quad, credit,
     get ready() { return ready && !failed; },
     get failed() { return failed; },
+    /** Which world is showing: Google's 3D tiles, the free OpenStreetMap world, or none. */
+    get source() { return source; },
     get ground() { return ground; },
     place,
     /** True when a direction in the horizon frame is behind buildings, trees or hills. */
@@ -282,13 +320,28 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
           credit.hidden = !ready; credit.innerHTML = `<b>Google</b>${text ? ' <span></span>' : ''}`;
           const sp = credit.querySelector('span'); if (sp) sp.textContent = text;
         }
+      } else if (osm) {
+        if (osm.failed) failed = true;
+        if (osm.ready) {
+          ground = osm.ground; ready = true;
+          // the skyline is worked out from the terrain and buildings directly (no ray casts), again when the eye
+          // moves or new buildings arrive
+          const ey = (ground ?? 0) + eyeUp;
+          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer) { skyline.set(osm.skyline(ey)); skyEye = ey; skyVer = osm.version; }
+          loadedK = Math.min(1, loadedK + 0.02);
+        }
+        if (performance.now() - creditT > 1000) {
+          creditT = performance.now();
+          credit.hidden = !osm.ready; credit.innerHTML = '<b>OpenStreetMap</b> <span></span>';
+          credit.querySelector('span')!.textContent = osm.attribution.replace('© OpenStreetMap contributors · ', '© contributors · ');
+        }
       }
 
       // render with our own exposure and state, then put the renderer back as we found it
       const prevClear = renderer.getClearColor(new THREE.Color()), prevAlpha = renderer.getClearAlpha();
       const prev = { exp: renderer.toneMappingExposure, tm: renderer.toneMapping, target: renderer.getRenderTarget(), auto: renderer.autoClear, xr: renderer.xr.enabled, sm: renderer.shadowMap.autoUpdate };
       renderer.toneMappingExposure = exposure; renderer.xr.enabled = false; renderer.shadowMap.autoUpdate = false;
-      if (tiles && cu.get('uLights')!.value > 0.01) {
+      if ((tiles || osm?.ready) && cu.get('uLights')!.value > 0.01) {
         if (cityRT.width !== size.x || cityRT.height !== size.y) cityRT.setSize(size.x, size.y);
         cityMat.uniforms.uGroundY.value = ground ?? 0; cityMat.uniforms.uCam.value.copy(camera.position);
         skyMesh.visible = false; scene.overrideMaterial = cityMat;
@@ -304,7 +357,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     get tiles() { return tiles; }, cityMat,
     /** 0..1: how complete the view of your surroundings is (tiles in view loaded, the street found). */
     get progress() {
-      if (!opts.mapsKey || failed) return 1;
+      if (source === 'osm' && osm) return osm.progress;
+      if (source === 'none' || failed) return 1;
       if (!tiles || !ready) return 0.05;
       const st = (tiles as unknown as { stats: Record<string, number> }).stats;
       const pending = (st.queued ?? 0) + (st.downloading ?? 0) + (st.parsing ?? 0);
@@ -314,7 +368,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     debug() {
       const L = clouds.cloudLayers;
-      return { coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
+      return { source, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
         stats: tiles ? { ...(tiles as unknown as { stats: Record<string, number> }).stats } : null, visible: (tiles as unknown as { visibleTiles?: Set<unknown> })?.visibleTiles?.size };
     },
   };

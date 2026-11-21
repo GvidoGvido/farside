@@ -1,8 +1,8 @@
 // The guide: question → structured action (AI) → facts (sky engine) → answer (AI), each step labelled with where it ran.
 //
-// Hybrid by design:
-//  · Understanding and answering run PREFER_ON_DEVICE: private, free and offline with Gemini Nano in desktop Chrome,
-//    and Firebase AI Logic falls back to Gemini in the cloud where there is no local model (phones, other browsers).
+// On-device only:
+//  · Understanding and answering run ONLY_ON_DEVICE with Gemini Nano in Chrome: private, free and offline.
+//    There is no cloud fallback, so nothing here ever costs money. Where Nano can't run, rules + the engine answer.
 //  · On-device inference is single-turn and has no function calling, so the "tool use" happens here in code:
 //    the model picks the action as structured JSON, the engine computes, the model words the result.
 //  · Without a local model every cloud round trip costs seconds, so that path is a single pass: fast rules read the
@@ -59,7 +59,7 @@ const CHAT_SYSTEM =
 export type GuideOptions = { mode?: InferenceMode };
 
 export function createGuide(ai: AI, opts: GuideOptions = {}) {
-  const mode = opts.mode ?? InferenceMode.PREFER_ON_DEVICE;
+  const mode = opts.mode ?? InferenceMode.ONLY_ON_DEVICE;
   const understand: GenerativeModel = getGenerativeModel(ai, {
     mode,
     onDeviceParams: {
@@ -131,6 +131,7 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     /** Writes the description for an object card from its facts, streamed; falls back to null when no model runs. */
     async describe(facts: Record<string, unknown>, onText?: (soFar: string, source: Source) => void): Promise<{ text: string | null; step: Step }> {
       const t = performance.now();
+      if (mode === InferenceMode.ONLY_ON_DEVICE && !(await localReady())) return { text: null, step: { source: "rules", ms: 0 } };
       try {
         const r = await describer.generateContentStream(`Facts (JSON): ${JSON.stringify(facts)}`);
         let text = "", source: Source = "in_cloud";
@@ -171,6 +172,7 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
       on.facts?.(facts);
       const answered = await run(
         async () => {
+          if (path === "single_pass" && mode === InferenceMode.ONLY_ON_DEVICE) throw new Error("no on-device model in this browser");
           const model = opts.chat ? chat : answer, prompt = `Question: ${question}\nFacts (JSON): ${JSON.stringify(facts)}`;
           let text = "";
           let source: Source = "in_cloud";
@@ -231,7 +233,7 @@ export function templateAnswer(action: Action, f: Facts): string {
   if (typeof o.object === "string") {
     const bits = [o.now ? `${o.object} is ${o.now} right now` : o.object, o.distance ? `${o.distance} away` : "", typeof o.magnitude === "number" ? `magnitude ${o.magnitude}` : ""].filter(Boolean);
     const rs = o.rises || o.sets ? ` It rises at ${o.rises ?? "—"} and sets at ${o.sets ?? "—"}.` : "";
-    return bits.join(", ") + "." + rs + " (The AI model isn't reachable just now, so this is straight from the sky data.)";
+    return bits.join(", ") + "." + rs + " (Straight from the sky data: on-device AI isn't available in this browser.)";
   }
-  return "I can't answer that one without the AI model. Try asking where a planet is, or what's visible now.";
+  return "I can't answer that one without on-device AI (Gemini Nano in Chrome). Try asking where a planet is, or what's visible now.";
 }
