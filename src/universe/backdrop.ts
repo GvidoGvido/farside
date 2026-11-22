@@ -52,6 +52,18 @@ class Composite extends Effect {
   }
 }
 
+/** Before tone mapping: the ground (a daylight photograph) gets its own exposure, so the sky can be exposed for dusk
+ *  without the ground going white. */
+const GROUND_EXPOSURE = 2.6;
+class GroundGain extends Effect {
+  constructor() {
+    super('FarsideGroundGain', /* glsl */ `
+      uniform float uGain;
+      void mainImage(const in vec4 c, const in vec2 uv, const in float depth, out vec4 o){ o = vec4(depth < 0.99999 ? c.rgb * uGain : c.rgb, c.a); }`,
+    { blendFunction: BlendFunction.SET, attributes: EffectAttribute.DEPTH, uniforms: new Map([['uGain', new THREE.Uniform(1)]]) });
+  }
+}
+
 /**
  * world: 'auto' = hybrid (Google's tiles shown, OpenStreetMap's terrain measured underneath), with fallbacks: Google unavailable →
  * OpenStreetMap everywhere; OpenStreetMap unavailable → Google everywhere; both → sky only.
@@ -115,6 +127,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const albedoRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
   composer.addPass(new CopyPass(albedoRT, true));
   composer.addPass(new EffectPass(camera, clouds, aerial));
+  const gain = new GroundGain(); composer.addPass(new EffectPass(camera, gain));
   const comp = new Composite(); comp.uniforms.get('uAlbedo')!.value = albedoRT.texture; comp.uniforms.get('uNormal')!.value = normalPass.texture;
   const tone = new ToneMappingEffect({ mode: ToneMappingMode.AGX });
   composer.addPass(new EffectPass(camera, tone, new SMAAEffect()));
@@ -435,16 +448,24 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       const night = sunAlt < -7;
       const key = night ? (moonAlt > 3 ? moonE : tmp.set(0, Math.sin(0.5), -Math.cos(0.5)).applyMatrix4(new THREE.Matrix4().extractRotation(worldToECEF))) : sunE;
       for (const m of [sky, aerial, clouds] as unknown as { sunDirection: THREE.Vector3 }[]) m.sunDirection.copy(key);
-      // Light for the hour. Google's ground is a daylight photograph (not re-lit) and the physical sky at night is drawn
-      // with the Moon as its light: neither may be brightened to compensate (that blew the ground out to white at dusk
-      // and laid a grey day-sky over the stars at night). Exposure stays put; the ground dims from day through dusk to
-      // moonlight, and the sky fades out so the real night sky behind it shows clean.
-      const day = THREE.MathUtils.smoothstep(sunAlt, -10, 2);
-      const groundNight = moonAlt > 3 ? 0.025 + 0.05 * o.moonLit : 0.018;
-      const groundK = groundNight + (1 - groundNight) * Math.pow(day, 1.4), skyK = 0.03 + 0.97 * Math.pow(day, 1.8);
-      const ev = 10;
+      // Light for the hour, the sky and the ground each exposed for it. The physical sky is exposed up through twilight
+      // (it gets dark long before the eye stops seeing it). Google's ground is a daylight photograph, not re-lit: it gets
+      // its own exposure before tone mapping, dimming from day through dusk to moonlight and never brightened with the
+      // sky (that blew it out white at dusk); without the sky's boost the dusk sky went black with blood-red clouds.
+      // At night the physical sky is drawn with the Moon as its light: it fades out so the real night sky shows clean.
+      const moonGain = moonAlt > 3 ? 0.035 + 0.11 * o.moonLit : 0.012;
+      const ev = night ? 10 * moonGain : 10 * Math.pow(10, THREE.MathUtils.clamp(-sunAlt, 0, 7) * 0.3);
       exposure += (ev - exposure) * (first ? 1 : 0.05); first = false;
-      { const f = (window as unknown as { __bdForce?: { groundK?: number; skyK?: number; lights?: number } }).__bdForce; cu.get('uGroundK')!.value = f?.groundK ?? groundK; cu.get('uSkyK')!.value = f?.skyK ?? skyK; }
+      // the ground loses its light quickly once the Sun is down: most of it gone 4° below the horizon
+      const day = THREE.MathUtils.smoothstep(sunAlt, -8, 1);
+      const groundNight = moonAlt > 3 ? 0.025 + 0.05 * o.moonLit : 0.018;
+      const groundK = groundNight + (1 - groundNight) * day * day;
+      const skyK = night ? 0.03 : 1 - 0.7 * THREE.MathUtils.smoothstep(-sunAlt, 4, 7);
+      { const f = (window as unknown as { __bdForce?: { groundK?: number; skyK?: number } }).__bdForce;
+        // the photo at ~2.6× sits in the tone curve's middle (at 10× it was in the shoulder: pale, washed, and it
+        // hardly darkened when dimmed)
+        gain.uniforms.get('uGain')!.value = (GROUND_EXPOSURE * (f?.groundK ?? groundK)) / exposure;
+        cu.get('uGroundK')!.value = 1; cu.get('uSkyK')!.value = f?.skyK ?? skyK; }
       cu.get('uNight')!.value = night ? 1 : THREE.MathUtils.smoothstep(-sunAlt, 2, 7) * 0.6; cu.get('uGlow')!.value = o.glow;
       cu.get('uLights')!.value = THREE.MathUtils.smoothstep(-sunAlt, -1, 6) * (0.6 + 0.4 * o.glow); cu.get('uGroundY')!.value = ground ?? 0;
       cu.get('uInvProj')!.value.copy(camera.projectionMatrixInverse); cu.get('uCamWorld')!.value.copy(camera.matrixWorld);
@@ -525,7 +546,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     debug() {
       const L = clouds.cloudLayers;
-      return { fill: `${fill.state} ${fill.why ?? ''}`, groundK: comp.uniforms.get('uGroundK')!.value, skyK: comp.uniforms.get('uSkyK')!.value, night: comp.uniforms.get('uNight')!.value, source, at, nearOffset, hiddenNear: tiles ? tiles.group.children.filter((c) => !c.visible).length : 0, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
+      return { fill: `${fill.state} ${fill.why ?? ''}`, groundK: gain.uniforms.get('uGain')!.value * exposure / GROUND_EXPOSURE, skyK: comp.uniforms.get('uSkyK')!.value, night: comp.uniforms.get('uNight')!.value, source, at, nearOffset, hiddenNear: tiles ? tiles.group.children.filter((c) => !c.visible).length : 0, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
         stats: tiles ? { ...(tiles as unknown as { stats: Record<string, number> }).stats } : null, visible: (tiles as unknown as { visibleTiles?: Set<unknown> })?.visibleTiles?.size };
     },
   };
