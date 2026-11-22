@@ -13,11 +13,15 @@ import { PLANET } from "../engine/reference";
 import { altAzOfJ2000, compass, position, riseSet, riseSetJ2000, SOLAR_SYSTEM, type Observer, type SolarSystemBody } from "../engine/sky";
 import type { Source, createGuide } from "../ai/guide";
 import { lead, wikiFor } from "./wiki";
+import { bodyOnHorizon, skyOver } from "./horizon";
+import type { Landmark } from "../universe/landmarks";
 
 type Guide = ReturnType<typeof createGuide>;
 export type Anchor = { x: number; y: number; r: number; ring: number };
 export type CardContext = {
   data: Data; observer: () => Observer; guide: Guide; tz: string;
+  /** the named places on your horizon (peaks, towns, landmarks), for tying the sky to the map */
+  landmarks?: () => Landmark[];
   /** extra facts for the AI (the weather) */
   context: () => Record<string, unknown> | undefined;
   /** where the object is on screen right now */
@@ -78,7 +82,8 @@ export function lightLeft(yearsAgo: number, now = new Date()): string {
 }
 
 /** A fact on a leader line around the object: a short label and value, or a sentence. */
-export type Branch = { k: string; v: string; long?: boolean };
+/** A fact branching off the object; `lm`/`body` make it a way across, to that place on the horizon or that body in the sky. */
+export type Branch = { k: string; v: string; long?: boolean; lm?: Landmark; body?: SolarSystemBody };
 type Card = {
   kicker: string; title: string; subtitle?: string; stats: [string, string][]; facts: Record<string, unknown>;
   branches: Branch[]; suggest: string[]; body?: SolarSystemBody;
@@ -89,8 +94,8 @@ type Card = {
 const starColour = (t: number) => t > 25000 ? "blue" : t > 10000 ? "blue-white" : t > 7500 ? "white" : t > 6000 ? "yellow-white" : t > 5200 ? "yellow" : t > 3700 ? "orange" : "red";
 
 /** Builds a card's content (shown immediately), its branches, and the facts the AI will use. */
-export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "observer" | "tz">): Card | null {
-  const obs = ctx.observer(), now = new Date(), tz = ctx.tz;
+export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "observer" | "tz" | "landmarks">): Card | null {
+  const obs = ctx.observer(), now = new Date(), tz = ctx.tz, lms = ctx.landmarks?.() ?? [], hm = (d: Date) => time(d, tz);
   const where = (alt: number, az: number) => (alt > 0 ? `${r1(alt)}° above ${compass(az)}` : `below the horizon (${compass(az)})`);
 
   if (t.kind === "candidate" && (SOLAR_SYSTEM as readonly string[]).includes(t.cand.name)) {
@@ -107,7 +112,11 @@ export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "ob
       ...(b !== "Sun" ? ([["Lit", `${Math.round(p.phase * 100)}%`]] as [string, string][]) : []),
     ];
     const refStats = (ref?.stats ?? []) as [string, string][];
+    // where it is against your own horizon: the peak it's over, the one it rises or sets behind
+    const horizon = bodyOnHorizon(b, now, obs, lms, hm);
+    if (horizon[0]) stats.splice(1, 0, [horizon[0].k, horizon[0].v]);
     const branches: Branch[] = [
+      ...horizon,
       { k: "Its light left", v: `${light} ago` },
       { k: "Distance now", v: dist },
       ...refStats.slice(0, 3).map(([k, v]) => ({ k, v })),
@@ -117,7 +126,7 @@ export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "ob
       : b === "Moon" ? ["Why does it look like this tonight?", "When does it set?", "What are the dark patches?", "Take me there"]
       : ["When is it best tonight?", "Could I see its moons from here?", "What's it made of?", `Take me to ${b}`];
     return { kicker: kind, title: b, stats, branches, suggest, body: b,
-      facts: { object: b, kind, now: stats[0][1], magnitude: r1(p.mag), distance: dist, light_travel_time: light, rises: time(rs.rise, tz), sets: time(rs.set, tz), reference: ref } };
+      facts: { object: b, kind, now: stats[0][1], on_your_horizon: horizon.map((h) => `${h.k} ${h.v}`), magnitude: r1(p.mag), distance: dist, light_travel_time: light, rises: time(rs.rise, tz), sets: time(rs.set, tz), reference: ref } };
   }
 
   if (t.kind === "candidate" && t.cand.kind === "star") {
@@ -241,11 +250,14 @@ export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "ob
       ...(l.elevation ? ([["Height", `${Math.round(l.elevation).toLocaleString("en-US")} m above sea level`]] as [string, string][]) : []),
       ["From here", l.visible ? "in view (nothing higher in between)" : "hidden behind higher ground"],
     ];
+    // the sky over it: what stands above it now, what rises or sets behind it
+    const above = skyOver(l, now, obs, hm);
+    if (above.length) stats.push(["Sky over it", above.map((a) => (a.k === "Over it now" ? `${a.v} now` : `${a.k.replace(" behind it", "")} ${a.v}`)).join(" · ")]);
     return { kicker: `${kind} · OpenStreetMap`, title: l.name, stats,
-      branches: [{ k: "Distance", v: dist }, { k: "Direction", v: compass(l.bearing) }, ...(l.elevation ? [{ k: "Height", v: `${Math.round(l.elevation)} m` }] : [])],
+      branches: [{ k: "Distance", v: dist }, { k: "Direction", v: compass(l.bearing) }, ...(l.elevation ? [{ k: "Height", v: `${Math.round(l.elevation)} m` }] : []), ...above],
       suggest: l.kind === "peak" ? ["How high is it?", "Could I see it in the dark?", "Take me there"] : ["What is it?", "How far away is it?", "Take me there"],
       wiki: { name: l.name, lat: l.lat, lon: l.lon, big: l.kind === "place" },
-      facts: { object: l.name, kind: kind.toLowerCase(), elevation_m: l.elevation ? Math.round(l.elevation) : undefined, distance: dist, direction: dir, now: `${dir}, ${angle}`, visible_from_here: l.visible, source: "OpenStreetMap" } };
+      facts: { object: l.name, kind: kind.toLowerCase(), elevation_m: l.elevation ? Math.round(l.elevation) : undefined, distance: dist, direction: dir, now: `${dir}, ${angle}`, visible_from_here: l.visible, sky_over_it: above.map((a) => `${a.k}: ${a.v}`), source: "OpenStreetMap" } };
   }
 
   if (t.kind === "candidate") {
@@ -264,7 +276,7 @@ function branchesOverlay(list: Branch[], anchor: () => Anchor | null, onPick: (b
   const svg = document.createElementNS(NS, "svg"); root.append(svg);
   const items = list.map((b, i) => {
     const el = document.createElement("button"); el.type = "button";
-    el.className = "br" + (b.long ? " long" : "");
+    el.className = "br" + (b.long ? " long" : "") + (b.lm || b.body ? " across" : "");
     el.innerHTML = `<span class="k"></span><span class="v"></span>`;
     el.querySelector(".k")!.textContent = b.k; el.querySelector(".v")!.textContent = b.v;
     el.style.transitionDelay = `${220 + i * 80}ms`;
@@ -377,7 +389,8 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
   document.body.append(el);
   document.body.classList.add("obj-open");
 
-  const pickBranch = (b: Branch) => converse(b.long ? `Tell me more: ${b.v}` : `Tell me more about its ${b.k.toLowerCase()}: ${b.v}`);
+  const across = (b: Branch): AnnotationTarget | null => b.lm ? { kind: "landmark", lm: b.lm } : b.body ? ctx.mentions(b.body).find((m) => m.target.kind === "candidate")?.target ?? null : null;
+  const pickBranch = (b: Branch) => { const to = across(b); if (to) { hop(to, null); return; } converse(b.long ? `Tell me more: ${b.v}` : `Tell me more about its ${b.k.toLowerCase()}: ${b.v}`); };
   let removeBranches = branchesOverlay(c.branches, () => ctx.anchor(t), pickBranch);
   let alive = true;
   // travel: land at a place on Earth (the sky re-forms over it), or fly to a body in 3D space

@@ -9,7 +9,7 @@
     <link rel="icon" href="data:," />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/src/app/app.css" />
   </head>
   <body>
@@ -19,8 +19,8 @@
     <section id="intro"><div>
       <div class="k">Earth · sky · space <span class="coord" id="coord"></span></div>
       <h1>Farside</h1>
-      <ol class="layers-list" aria-label="What you can explore"><li><b>Here</b> the ground around you in 3D, every peak, town and landmark named</li><li><b>Above</b> the real sky over it: 42,000 stars, the planets, the Moon, the ISS</li><li><b>Beyond</b> any place on Earth and the planets: pick one, and travel there</li></ol>
-      <div class="row"><button id="enter" disabled>Loading…</button><button class="ghost" id="travel-intro" disabled>Travel <span aria-hidden="true">→</span></button><button class="ghost" id="preview">Explore on screen</button></div>
+      <ol class="layers-list" aria-label="What you can explore"><li><b>Here</b> the ground around you in 3D, every peak, town and landmark named</li><li><b>Above</b> the real sky over it, out to the planets and 42,000 stars</li><li><b>Anywhere</b> search a town, a peak, an address, and land there</li></ol>
+      <div class="row"><button id="enter" disabled>Loading…</button><button class="ghost" id="travel-intro" disabled>Travel </button><button class="ghost" id="preview">Explore on screen</button></div>
       <div class="meta" id="meta">locating…</div>
       <div class="meta" id="soundhint" style="opacity:.7;transition:opacity 1.2s">♪ sound starts with your first click or tap · best with headphones</div>
     </div></section>
@@ -61,10 +61,8 @@
       <div class="t-k">Travel</div>
       <form class="t-search"><input id="travel-q" placeholder="A place on Earth: a town, a peak, an address…" autocomplete="off" aria-label="Search a place on Earth" /><button>Go</button></form>
       <div class="t-msg" id="travel-msg"></div>
-      <div class="t-k">Places nearby</div>
+      <div class="t-k">Nearby</div>
       <div class="t-list" id="travel-near"><span class="t-empty">Peaks and towns around you appear here</span></div>
-      <div class="t-k">Space · seen in 3D</div>
-      <div class="t-list" id="travel-space"></div>
     </section>
 
     <main class="dock app-only">

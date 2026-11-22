@@ -485,7 +485,7 @@ export class ParallaxSystem extends createSystem({}) {
     if (b.id === 'ground') { g.beginPath(); g.moveTo(56, 128); g.lineTo(200, 128); g.stroke(); for (const [x, y, r] of [[92, 86, 6], [140, 70, 4], [170, 98, 5]]) C(x, y, r, true); g.globalAlpha = on ? 0.25 : 0.7; for (const [x, y] of [[100, 160], [150, 172]]) C(x, y, 4, true); g.globalAlpha = 1; }
     if (b.id === 'room') { g.beginPath(); g.arc(128, 118, 46, Math.PI * 0.5, Math.PI * 1.5); g.fill(); C(128, 118, 46); }
     if (b.id === 'cmb') { for (const [r, a] of [[22, 1], [40, 0.6], [58, 0.3]] as [number, number][]) { g.globalAlpha = a; C(128, 118, r); } g.globalAlpha = 1; C(128, 118, 6, true); }
-    if (b.id === 'help') { g.font = `400 120px 'Archivo', serif`; g.textAlign = 'center'; g.fillText('?', 128, 160); }
+    if (b.id === 'help') { g.font = `500 120px 'IBM Plex Sans', sans-serif`; g.textAlign = 'center'; g.fillText('?', 128, 160); }
     if (b.id === 'space') { for (const [x, y, r] of [[78, 150, 16], [118, 112, 10], [150, 86, 6], [174, 68, 3.5]]) C(x, y, r, true); g.lineWidth = 3; g.globalAlpha = 0.5; g.beginPath(); g.moveTo(78, 150); g.lineTo(186, 58); g.stroke(); g.globalAlpha = 1; }
     if (b.id === 'deep') { for (const [x, y, r] of [[96, 92, 9], [150, 80, 6], [168, 132, 10], [110, 150, 6], [132, 116, 4], [80, 128, 4]]) C(x, y, r, true); }
     if (b.id === 'align') { C(128, 118, 40); for (const [x0, y0, x1, y1] of [[128, 50, 128, 86], [128, 150, 128, 186], [60, 118, 96, 118], [160, 118, 196, 118]]) { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); } C(128, 118, 7, true); }
@@ -640,7 +640,9 @@ export class ParallaxSystem extends createSystem({}) {
     const moon = this.sky.bodies.find((b) => b.name === 'Moon');
     if (moon?.mesh) { moon.mesh.lookAt(this.head); moon.mesh.rotateY(-Math.PI / 2); }
 
-    // head-locked HUD bits
+    // head-locked HUD bits (none over the start screen)
+    this.hud.visible = document.body.classList.contains('preview');
+    if (this.prompt) this.prompt.visible = !document.body.classList.contains('obj-open'); // a card open: the guide's prompt steps aside
     const q = cam.getWorldQuaternion(new THREE.Quaternion());
     this.ambience(time, q);
     this.reticle.position.copy(this.head).addScaledVector(this.fwd, 2.5); this.reticle.quaternion.copy(q);
@@ -831,7 +833,7 @@ export class ParallaxSystem extends createSystem({}) {
     if (this.tag) { this.hud.remove(this.tag); this.tag.material.map?.dispose(); this.tag = null; }
     if (!c) return;
     const sub = this.quickFact(c, d);
-    this.tag = label([mono(`◢ ${KIND_LABEL[c.kind]} · locked`, 11, c.kind === 'probe' ? COL.cyan : COL.amber, 2.5), serif(prettyBayer(c.name), 34, COL.white), mono(sub, 11, COL.dim, 1.5)], 0.17, { backdrop: true });
+    this.tag = label([mono(KIND_LABEL[c.kind], 11, c.kind === 'probe' ? COL.cyan : COL.amber, 2.5), serif(prettyBayer(c.name), 34, COL.white), mono(sub, 11, COL.dim, 1.5)], 0.17, { backdrop: true });
     this.hud.add(this.tag);
   }
   private quickFact(c: Candidate, d: Date) {
@@ -1067,7 +1069,7 @@ export class ParallaxSystem extends createSystem({}) {
     }
     if (this.epoch.on) { this.say(""); return; } // Deep time has its own readout; the tutorial waits
     if (this.tut < 0) return;
-    if (this.tut === 0 && this.lock && this.t - this.lockSince > 0.8) this.setTut(1);
+    if (this.tut === 0 && this.lock && this.t - this.lockSince > 0.8 && this.hud.visible) this.setTut(1);
     if (this.tut === 4 && (this.dockShown > 0.5 || this.t - this.tutT > 9 || (!ctx.world.session && this.t - this.tutT > 6))) this.setTut(5);
   }
   private startTutorial() { let done = false; try { done = localStorage.getItem('px-tut') === 'done'; } catch { /* ignore */ } if (!done) this.setTut(0); }

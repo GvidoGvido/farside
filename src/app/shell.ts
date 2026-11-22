@@ -4,6 +4,7 @@ import { ai } from "../firebase";
 import { createGuide, type Source } from "../ai/guide";
 import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
+import type { Landmark } from "../universe/landmarks";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
 import { showCard, closeCard, askOnOpen, type Anchor } from "./inspect";
 import { arrive } from "./veil";
@@ -23,7 +24,7 @@ type Universe = {
   closeObject(): void;
   turnToDir(dir: unknown): boolean;
   pick(t: AnnotationTarget): void;
-  landmarks: { name: string; kind: string; sub: string; lat: number; lon: number; distM: number; elevation?: number; visible: boolean }[];
+  landmarks: Landmark[];
   annot: {
     screenOf(t: AnnotationTarget): { x: number; y: number } | null; dirOf(t: AnnotationTarget): unknown;
     mentions(text: string): { target: AnnotationTarget; at: number; len: number; name: string }[];
@@ -137,8 +138,6 @@ export function initShell(opts: ShellOptions) {
     if (!pick.length) return;
     $("travel-near").replaceChildren(...pick.map((l) => dest(l.name, `${l.kind === "peak" ? `${Math.round(l.elevation!).toLocaleString("en-US")} m · ` : ""}${(l.distM / 1000).toFixed(l.distM < 10000 ? 1 : 0)} km`, () => landAt(l.lat, l.lon, l.name))));
   }
-  const SPACE: [SolarSystemBody, string][] = [["Moon", "384,400 km"], ["Mars", "the red planet"], ["Jupiter", "largest planet"], ["Saturn", "the rings"], ["Venus", "brightest planet"], ["Sun", "our star"]];
-  $("travel-space").replaceChildren(...SPACE.map(([b, sub]) => dest(b, sub, () => { const v = universe(); if (!v) return; closeCard(); v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(b), 400); })));
   $("travel").querySelector("form")!.addEventListener("submit", async (e) => {
     e.preventDefault();
     const q = $<HTMLInputElement>("travel-q"), text = q.value.trim(); if (!text) return;
@@ -183,7 +182,7 @@ export function initShell(opts: ShellOptions) {
     ask(q.value, obs);
     q.value = "";
   });
-  for (const q of ["What can I see tonight?", "Will it be clear tonight?", "Take me to Jupiter", "Take me to Zermatt"]) {
+  for (const q of ["What can I see tonight?", "Will it be clear tonight?", "Where is Jupiter?", "Take me to Zermatt"]) {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = q;
@@ -197,11 +196,12 @@ export function initShell(opts: ShellOptions) {
   addEventListener("farside:closed", () => closeCard(true));
   addEventListener("farside:inspect", (e) => {
     const t = (e as CustomEvent<AnnotationTarget>).detail, u = universe();
+    if (!tsheet.hidden) showTravel(false); // the card takes over
     // planets, stars and the Moon open in the universe (the object swells up beside the panel); everything else is
     // turned to where it really is in the sky, and its facts branch off it there
     if (t.kind !== "candidate" && u) { u.closeObject(); const d = u.annot.dirOf(t); if (d && mode !== "ar") u.turnToDir(d); }
     showCard(t, {
-      data: opts.data, tz, guide,
+      data: opts.data, tz, guide, landmarks: () => universe()?.landmarks ?? [],
       observer: () => ({ lat: obs.lat, lon: obs.lon, elevationM: 0 }),
       context: weatherFacts,
       anchor: (tt) => {
