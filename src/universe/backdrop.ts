@@ -340,12 +340,16 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       c.visible = Math.hypot(s.center.x, s.center.z) + s.radius > NEAR_M + 60;
     }
   }
-  function dropOsm() { if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; } oSky.fill(-1); skyEye = NaN; skyVer = -1; fill = { state: 'unknown', ver: -1, t: 0 }; }
+  function dropOsm() { if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; } oSky.fill(-1); skyEye = NaN; skyVer = -1; fill = { state: 'unknown', ver: -1, t: 0 }; dropCheckCam(); }
   // Where Google has no 3D model (most small towns: satellite imagery draped on the terrain, buildings melted flat), the
   // OpenStreetMap buildings stand on Google's ground instead. Decided by sampling real buildings near you: does
   // Google's surface rise where they stand?
   let fill: { state: 'unknown' | 'covered' | 'filled'; ver: number; t: number; why?: string } = { state: 'unknown', ver: -1, t: 0 };
   const frustum = new THREE.Frustum(), fm = new THREE.Matrix4(), fv = new THREE.Vector3();
+  // an unseen camera turned toward where the buildings are, when they are behind you: tiles load that way too, so the
+  // check can decide whichever way you happen to be looking (a desert village behind you stayed undecided)
+  const checkCam = new THREE.PerspectiveCamera(60, 1, 1, 1e5); let checkCamOn = false;
+  function dropCheckCam() { if (checkCamOn && tiles) { (tiles as unknown as { deleteCamera(c: THREE.Camera): void }).deleteCamera(checkCam); } checkCamOn = false; }
   function checkFill() {
     if (!tiles || !osm || source !== 'hybrid' || ground === null || fill.state !== 'unknown') return;
     // after arriving and once the close-up detail is mostly in: coarse tiles flatten low houses (Nazaré, Reykjavík
@@ -356,7 +360,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     const st = (tiles as unknown as { stats: Record<string, number> }).stats;
     const pend = (st.queued ?? 0) + (st.downloading ?? 0) + (st.parsing ?? 0), done = st.loaded ?? 0;
     if (done < 50 || pend > done * 0.1) { fill.why = `loading ${pend}/${done}`; return; }
-    frustum.setFromProjectionMatrix(fm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const cam = checkCamOn ? checkCam : camera;
+    frustum.setFromProjectionMatrix(fm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     const near0 = osm.buildings.map((b) => {
       let cx = 0, cz = 0; for (const p of b.pts) { cx += p.x; cz += p.z; } cx /= b.pts.length; cz /= b.pts.length;
       const g = osm!.heightAt(cx, cz); return { cx, cz, g: g ?? 0, h: g === null ? 0 : b.top - g, d: Math.hypot(cx, cz) };
@@ -367,6 +372,15 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     if (near.length < 8) { ring = near0.filter((b) => b.d > 30 && b.d < 450 && b.h >= 4); near = ring.filter(inView); }
     near = near.sort((a, b) => a.d - b.d).slice(0, 40);
     fill.t = performance.now();
+    if (near.length < 8 && !checkCamOn && ring.length >= 8) {
+      // look toward the buildings (their mean direction) with the unseen camera, and check again once tiles are in
+      let sx = 0, sz = 0; for (const b of ring) { sx += b.cx / b.d; sz += b.cz / b.d; }
+      checkCam.position.copy(eye()); checkCam.lookAt(eye().add(new THREE.Vector3(sx, -0.12 * Math.hypot(sx, sz), sz)));
+      checkCam.updateMatrixWorld(); checkCam.updateProjectionMatrix();
+      (tiles as unknown as { setCamera(c: THREE.Camera): void; setResolution(c: THREE.Camera, w: number, h: number): void }).setCamera(checkCam);
+      (tiles as unknown as { setResolution(c: THREE.Camera, w: number, h: number): void }).setResolution(checkCam, 640, 640);
+      checkCamOn = true; fill.t = performance.now(); fill.why = 'looking toward the buildings'; return;
+    }
     if (near.length < 8) { fill.why = `in view ${near.length} of ${ring.length} near of ${osm.buildings.length}; e.g. ${JSON.stringify(near0.slice(0, 2).map((b) => [Math.round(b.cx), Math.round(b.cz), Math.round(b.h), Math.round(b.d)]))}`; return; } // not enough buildings in view yet (or open country)
     let up = 0, n = 0;
     for (const b of near) {
@@ -376,6 +390,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       n++; if (top - gnd > b.h * 0.5) up++;
     }
     if (n < 6) return;
+    dropCheckCam();
     const covered = up / n > 0.4;
     if (covered) { fill.state = 'covered'; if (osm.group.parent) scene.remove(osm.group); return; }
     fill.state = 'filled';
