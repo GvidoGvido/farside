@@ -234,7 +234,7 @@ function levelMesh(L: Level, inner: Level | null, clip = 0) {
 
 // ---------------------------------------------------------------- buildings
 
-const WALLS = [srgb(0.72, 0.68, 0.62), srgb(0.62, 0.6, 0.58), srgb(0.78, 0.74, 0.66), srgb(0.58, 0.5, 0.44)];
+const WALLS = [srgb(0.55, 0.51, 0.46), srgb(0.47, 0.45, 0.43), srgb(0.6, 0.55, 0.48), srgb(0.46, 0.39, 0.34), srgb(0.52, 0.47, 0.42)]; // plaster, render and brick, a shade under the photo ground so they sit in it
 const ROOFS = [srgb(0.36, 0.34, 0.33), srgb(0.5, 0.27, 0.2), srgb(0.3, 0.3, 0.32)];
 const WHITE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); WHITE.needsUpdate = true;
 
@@ -370,6 +370,8 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
     /** Street level under you, in the horizon frame. */
     get ground() { return ready ? Math.max(heightAt(0, 0) ?? 0, 0) : null; },
     heightAt,
+    /** Building footprints and roof heights (above sea level) loaded so far. */
+    get buildings() { return buildings; },
     skyline: (eyeY: number) => skylineFrom(heightAt, eyeY, buildings, near > 0 ? near : undefined),
     dispose() {
       disposed = true; ac.abort();

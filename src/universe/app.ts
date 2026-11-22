@@ -245,8 +245,10 @@ export class ParallaxSystem extends createSystem({}) {
   }
   /** Where the open object is drawn on screen: centre and radius in CSS px (Saturn's rings reach `ring` × r). */
   /** Opens a thing as if its label were clicked: stars, planets, the Moon and satellites also open in the universe. */
+  private pickedFromApp = false;
   pick(t: AnnotationTarget) {
-    if (t.kind === 'candidate') this.openName(t.cand.name);
+    // the app opens the card itself; the universe only swells the object up (and doesn't announce it a second time)
+    if (t.kind === 'candidate') { this.pickedFromApp = this.openName(t.cand.name); setTimeout(() => { this.pickedFromApp = false; }, 1500); }
     window.dispatchEvent(new CustomEvent('farside:inspect', { detail: t }));
   }
   objectOnScreen(): { x: number; y: number; r: number; ring: number } | null {
@@ -1059,6 +1061,7 @@ export class ParallaxSystem extends createSystem({}) {
       [`${tap} to close`, '', ''],
       ['Ask anything below', 'or open Layers for deep sky, first light and deep time', ''],
     ];
+    if (n >= steps.length) { this.tut = -1; this.say(''); try { localStorage.setItem('px-tut', 'done'); } catch { /* blocked */ } return; } // the tour is over
     const [a, b, v] = steps[n]; this.say(a, b); if (v) narrator.hint(`line:tut-${n}${this.phone && n !== 0 ? '-phone' : ''}`); // waits for any reading to finish
   }
   private tickTutorial() {
@@ -1387,10 +1390,13 @@ export class ParallaxSystem extends createSystem({}) {
     root.scale.setScalar(0.001);
     ctx.world.scene.add(root);
     // a small animated cue in the object's corner: this can be zoomed and pulled in (not on phones: they pinch the screen)
-    const hint = this.phone ? null : new ZoomHint(!!ctx.world.session, this.zoomSeen >= 2);
+    const hint = this.phone || !ctx.world.session ? null : new ZoomHint(true, this.zoomSeen >= 2);
     if (hint) { hint.sprite.position.copy(lay.holo).add(new THREE.Vector3(lay.fit * 1.05, lay.fit * 1.05, 0.03)); root.add(hint.sprite); }
     const anchor = this.head.clone(), toRoot = root.position.clone().sub(anchor);
     this.inspect = { cand: c, root, holo, panel: pnl, scale: 1, lay, zoom: 1, dist: toRoot.length(), dir: toRoot.normalize(), anchor, baseQ: root.quaternion.clone(), lift: 0, hint, used: false };
+    // however it was opened (a click in the sky, a label, the chat), the app shows its card and its facts branch off it
+    if (!this.pickedFromApp) window.dispatchEvent(new CustomEvent('farside:inspect', { detail: { kind: 'candidate', cand: c } }));
+    this.pickedFromApp = false;
     this.inspectT = this.t; // placeInspect() grows it in from here
     this.palm.k = 0; this.palm.held = 0; if (!this.palm.opened) this.palm.opened = this.t;
     // a new object is where your attention went: the tools give way

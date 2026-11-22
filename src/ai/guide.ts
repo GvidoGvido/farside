@@ -277,8 +277,11 @@ export function templateAnswer(action: Action, f: Facts, question = ""): string 
   }
   if (action.intent === "rise_set" && typeof f.body === "string") return `${f.body} rises at ${f.next_rise ?? "—"} and sets at ${f.next_set ?? "—"}.`;
   const list = (f.visible_now || f.candidates) as { name: string; direction: string; altitude_deg: number }[] | undefined;
-  if (list?.length) return "Visible now: " + list.map((p) => `${p.name} (${p.direction}, ${p.altitude_deg}°)`).join(", ") + ".";
-  if (list) return "Nothing from the Solar System is easy to see right now.";
+  // the facts are for the moment asked about ("tonight" = once it's dark): say which moment, not "now"
+  const later = action.when === "tonight" || action.when === "tomorrow";
+  const when = later && typeof f.time === "string" ? `At ${f.time}${action.when === "tomorrow" ? " tomorrow" : ""}` : "Visible now";
+  if (list?.length) return `${when}: ` + list.map((p) => `${p.name} (${p.direction}, ${p.altitude_deg}°)`).join(", ") + ".";
+  if (list) return later ? "Nothing from the Solar System will be easy to see then." : "Nothing from the Solar System is easy to see right now.";
   // a question on an object's card: answer from the card's own facts
   const o = f as { object?: string; now?: string; magnitude?: number; distance?: string; rises?: string; sets?: string; kind?: string };
   if (typeof o.object === "string") {

@@ -27,15 +27,17 @@ export type Weather = { low: number; mid: number; high: number; lowBaseKm: numbe
 class Composite extends Effect {
   constructor() {
     super('FarsideComposite', /* glsl */ `
-      uniform float uNight, uGlow, uLights, uGroundY; uniform mat4 uInvProj, uCamWorld; uniform sampler2D uOverlay, uAlbedo, uNormal, uCity; uniform float uHasOverlay, uThrough;
+      uniform float uNight, uGlow, uLights, uGroundY, uGroundK, uSkyK; uniform mat4 uInvProj, uCamWorld; uniform sampler2D uOverlay, uAlbedo, uNormal, uCity; uniform float uHasOverlay, uThrough;
 
       void mainImage(const in vec4 c, const in vec2 uv, const in float depth, out vec4 o){
         vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, 1.0, 1.0); vec3 d = normalize((uCamWorld * vec4(v.xyz / v.w, 0.0)).xyz);
+        float ground = depth < 0.99999 ? 1.0 : 0.0;
         float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
         vec3 g = mix(c.rgb, mix(c.rgb, vec3(l) * vec3(0.62, 0.78, 1.08), 0.78), uNight);
+        // how much light there is: the photographed ground and the physical sky each dimmed for the hour
+        g *= ground > 0.5 ? uGroundK : uSkyK;
         float h = exp(-abs(d.y - 0.01) * 14.0) * (d.y > -0.01 ? 1.0 : 0.35);
         g += uNight * uGlow * vec3(0.055, 0.028, 0.012) * h;
-        float ground = depth < 0.99999 ? 1.0 : 0.0;
         if (ground > 0.5 && uLights > 0.01) g += texture2D(uCity, uv).rgb * uLights;
         float cloud = uHasOverlay > 0.5 ? texture2D(uOverlay, uv).a : 0.0;
         // see-through: the clouds thin to a veil and the stars behind them shine at full strength
@@ -45,7 +47,7 @@ class Composite extends Effect {
       blendFunction: BlendFunction.SET, attributes: EffectAttribute.DEPTH,
       uniforms: new Map<string, THREE.Uniform>([['uNight', new THREE.Uniform(0)], ['uGlow', new THREE.Uniform(1)], ['uInvProj', new THREE.Uniform(new THREE.Matrix4())],
         ['uCamWorld', new THREE.Uniform(new THREE.Matrix4())], ['uOverlay', new THREE.Uniform(null)], ['uHasOverlay', new THREE.Uniform(0)],
-        ['uLights', new THREE.Uniform(0)], ['uGroundY', new THREE.Uniform(0)], ['uAlbedo', new THREE.Uniform(null)], ['uNormal', new THREE.Uniform(null)], ['uCity', new THREE.Uniform(null)], ['uThrough', new THREE.Uniform(0)]]),
+        ['uLights', new THREE.Uniform(0)], ['uGroundY', new THREE.Uniform(0)], ['uAlbedo', new THREE.Uniform(null)], ['uNormal', new THREE.Uniform(null)], ['uCity', new THREE.Uniform(null)], ['uThrough', new THREE.Uniform(0)], ['uGroundK', new THREE.Uniform(1)], ['uSkyK', new THREE.Uniform(1)]]),
     });
   }
 }
@@ -121,7 +123,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const copy = new CopyPass(out); composer.addPass(copy);
 
   const gen = new PrecomputedTexturesGenerator(renderer);
-  gen.update().catch(console.error);
+  // the atmosphere's tables take a moment to compute: the arrival screen waits for them (no sky popping in late)
+  let atmoReady = false;
+  gen.update().then(() => { atmoReady = true; }).catch((e) => { atmoReady = true; console.error(e); });
   for (const m of [sky, aerial, clouds] as unknown as Record<string, unknown>[]) Object.assign(m, gen.textures);
 
   // the backdrop in the main scene: rgb added, Farside's sky kept by alpha (transmittance)
@@ -156,7 +160,16 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         float inWin = step(0.38, f.y) * step(f.y, 0.72) * step(0.35, max(f.x, f.z)) * step(min(f.x, f.z), 0.65);
         float veg = smoothstep(0.0, 0.05, alb.g - max(alb.r, alb.b)) + smoothstep(0.12, 0.05, dot(alb, vec3(0.33)));
         float lit = step(0.87, hash3(floor(cell))) * inWin * wall * step(2.5, hgt) * step(hgt, 80.0) * (1.0 - clamp(veg, 0.0, 1.0));
-        vec3 sodium = vec3(1.0, 0.55, 0.2) * street * (0.05 + dot(alb, vec3(0.33)) * 0.9);
+        // street light falls in pools under lamps about 30 m apart, on paving (grey, not green), not over the whole ground
+        // (lighting every level surface relit the entire ground pale at dusk and night)
+        vec2 lc = floor(vW.xz / 30.0); float pool = 0.0;
+        for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) {
+          vec2 c = lc + vec2(float(i), float(j)); vec2 lamp = (c + 0.25 + 0.5 * vec2(hash3(vec3(c, 1.0)), hash3(vec3(c, 2.0)))) * 30.0;
+          pool = max(pool, exp(-pow(length(vW.xz - lamp) / 9.0, 2.0)));
+        }
+        float sat = max(alb.r, max(alb.g, alb.b)) - min(alb.r, min(alb.g, alb.b));
+        float paved = smoothstep(0.16, 0.06, sat) * (1.0 - clamp(veg, 0.0, 1.0));
+        vec3 sodium = vec3(1.0, 0.6, 0.28) * street * paved * pool * (0.03 + dot(alb, vec3(0.33)) * 0.55);
         vec3 win = mix(vec3(1.0, 0.76, 0.45), vec3(0.8, 0.88, 1.0), step(0.88, hash3(floor(cell) + 7.0))) * lit * 0.32;
         gl_FragColor = vec4((sodium + win) * exp(-dist / 7000.0), 1.0);
       }`,
@@ -241,7 +254,46 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       c.visible = Math.hypot(s.center.x, s.center.z) + s.radius > NEAR_M + 60;
     }
   }
-  function dropOsm() { if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; } oSky.fill(-1); skyEye = NaN; skyVer = -1; }
+  function dropOsm() { if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; } oSky.fill(-1); skyEye = NaN; skyVer = -1; fill = { state: 'unknown', ver: -1, t: 0 }; }
+  // Where Google has no 3D model (most small towns: satellite imagery draped on the terrain, buildings melted flat), the
+  // OpenStreetMap buildings stand on Google's ground instead. Decided by sampling real buildings near you: does
+  // Google's surface rise where they stand?
+  let fill: { state: 'unknown' | 'covered' | 'filled'; ver: number; t: number; why?: string } = { state: 'unknown', ver: -1, t: 0 };
+  const frustum = new THREE.Frustum(), fm = new THREE.Matrix4(), fv = new THREE.Vector3();
+  function checkFill() {
+    if (!tiles || !osm || source !== 'hybrid' || ground === null || fill.state !== 'unknown') return;
+    if (performance.now() - fill.t < 1500) return;
+    // only buildings in view, once everything in view has loaded: tiles behind you are still coarse (flat) even where
+    // Google has a full 3D model, and sampling them called a German town uncovered
+    const st = (tiles as unknown as { stats: Record<string, number> }).stats;
+    const pend = (st.queued ?? 0) + (st.downloading ?? 0) + (st.parsing ?? 0), done = st.loaded ?? 0;
+    if (done < 50 || pend > done * 0.03) { fill.why = `loading ${pend}/${done}`; return; }
+    frustum.setFromProjectionMatrix(fm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const near0 = osm.buildings.map((b) => {
+      let cx = 0, cz = 0; for (const p of b.pts) { cx += p.x; cz += p.z; } cx /= b.pts.length; cz /= b.pts.length;
+      const g = osm!.heightAt(cx, cz); return { cx, cz, g: g ?? 0, h: g === null ? 0 : b.top - g, d: Math.hypot(cx, cz) };
+    });
+    const ring = near0.filter((b) => b.d > 40 && b.d < 450 && b.h >= 4);
+    const near = ring.filter((b) => frustum.containsPoint(fv.set(b.cx, b.g + nearOffset + b.h / 2, b.cz))).sort((a, b) => a.d - b.d).slice(0, 40);
+    fill.t = performance.now();
+    if (near.length < 8) { fill.why = `in view ${near.length} of ${ring.length} near of ${osm.buildings.length}; e.g. ${JSON.stringify(near0.slice(0, 2).map((b) => [Math.round(b.cx), Math.round(b.cz), Math.round(b.h), Math.round(b.d)]))}`; return; } // not enough buildings in view yet (or open country)
+    let up = 0, n = 0;
+    for (const b of near) {
+      ray.set(new THREE.Vector3(b.cx, 9500, b.cz), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
+      const hs = ray.intersectObject(tiles.group, true); if (!hs.length) continue;
+      const top = hs[0].point.y - nearOffset, gnd = (osm.heightAt(b.cx, b.cz) ?? 0);
+      n++; if (top - gnd > b.h * 0.5) up++;
+    }
+    if (n < 6) return;
+    const covered = up / n > 0.4;
+    if (covered) { fill.state = 'covered'; if (osm.group.parent) scene.remove(osm.group); return; }
+    fill.state = 'filled';
+    // only the buildings, raised onto Google's ground; the free terrain stays unseen
+    osm.group.visible = true; osm.group.position.y = nearOffset;
+    osm.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.visible = o.name === 'osm-buildings'; });
+    if (!osm.group.parent) scene.add(osm.group);
+    console.info(`[farside] no Google 3D here (${up}/${n} buildings stand up): OpenStreetMap buildings filled in`);
+  }
   function dropGoogle() {
     clearTimeout(googleTimer);
     if (tiles) { scene.remove(tiles.group); tiles.dispose(); tiles = null; }
@@ -259,7 +311,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     dropGoogle(); useOsm();
   }
 
+  let placedAt = 0, weatherIn = false, wantShown = true;
   function place(lat: number, lon: number) {
+    placedAt = performance.now(); weatherIn = false;
     const ecef = new Geodetic(radians(lon), radians(lat), 0).toECEF();
     const e = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
     Ellipsoid.WGS84.getEastNorthUpVectors(ecef, e, n, u);
@@ -332,6 +386,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       if (!w) { wantCov = 0.3; return; }
       const tot = 1 - (1 - w.low / 100) * (1 - w.mid / 100) * (1 - 0.6 * w.high / 100);
       wantCov = THREE.MathUtils.clamp(0.18 + 0.62 * tot, 0, 0.85);
+      if (!weatherIn) { weatherIn = true; clouds.coverage = wantCov; } // the first forecast: clouds as they are, not drifting in
       // real depth: stratocumulus about a kilometre thick, cumulus towering with the instability (CAPE)
       L[0].altitude = w.lowBaseKm * 1000; L[0].height = w.low < 8 ? 0 : THREE.MathUtils.clamp(950 + w.cape * 1.4, 950, 3600); L[0].densityScale = 0.22; L[0].shapeAlteringBias = w.cape > 100 ? 0.2 : 0.35;
       L[1].altitude = Math.max(2200, w.z700 * 0.85); L[1].height = w.mid < 8 ? 0 : 1100; L[1].densityScale = 0.12;
@@ -344,7 +399,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     /** Renders the backdrop for this frame (call before the main render). */
     update(o: { visible: boolean; camLocal: THREE.Quaternion; fov: number; aspect: number; date: Date; moonLit: number; glow: number; up: number; timeScale: number; seeThrough: boolean; clouds: boolean }) {
-      k += ((o.visible ? 1 : 0) - k) * 0.05;
+      wantShown = o.visible; k += ((o.visible ? 1 : 0) - k) * 0.05;
       quad.visible = k > 0.003;
       if (!quad.visible) { credit.hidden = true; return; }
       renderer.getDrawingBufferSize(size);
@@ -364,9 +419,16 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       const night = sunAlt < -7;
       const key = night ? (moonAlt > 3 ? moonE : tmp.set(0, Math.sin(0.5), -Math.cos(0.5)).applyMatrix4(new THREE.Matrix4().extractRotation(worldToECEF))) : sunE;
       for (const m of [sky, aerial, clouds] as unknown as { sunDirection: THREE.Vector3 }[]) m.sunDirection.copy(key);
-      const moonGain = moonAlt > 3 ? 0.035 + 0.11 * o.moonLit : 0.012;
-      const ev = night ? 10 * moonGain : 10 * Math.pow(10, THREE.MathUtils.clamp(-sunAlt, 0, 7) * 0.33);
+      // Light for the hour. Google's ground is a daylight photograph (not re-lit) and the physical sky at night is drawn
+      // with the Moon as its light: neither may be brightened to compensate (that blew the ground out to white at dusk
+      // and laid a grey day-sky over the stars at night). Exposure stays put; the ground dims from day through dusk to
+      // moonlight, and the sky fades out so the real night sky behind it shows clean.
+      const day = THREE.MathUtils.smoothstep(sunAlt, -10, 2);
+      const groundNight = moonAlt > 3 ? 0.025 + 0.05 * o.moonLit : 0.018;
+      const groundK = groundNight + (1 - groundNight) * Math.pow(day, 1.4), skyK = 0.03 + 0.97 * Math.pow(day, 1.8);
+      const ev = 10;
       exposure += (ev - exposure) * (first ? 1 : 0.05); first = false;
+      { const f = (window as unknown as { __bdForce?: { groundK?: number; skyK?: number; lights?: number } }).__bdForce; cu.get('uGroundK')!.value = f?.groundK ?? groundK; cu.get('uSkyK')!.value = f?.skyK ?? skyK; }
       cu.get('uNight')!.value = night ? 1 : THREE.MathUtils.smoothstep(-sunAlt, 2, 7) * 0.6; cu.get('uGlow')!.value = o.glow;
       cu.get('uLights')!.value = THREE.MathUtils.smoothstep(-sunAlt, -1, 6) * (0.6 + 0.4 * o.glow); cu.get('uGroundY')!.value = ground ?? 0;
       cu.get('uInvProj')!.value.copy(camera.projectionMatrixInverse); cu.get('uCamWorld')!.value.copy(camera.matrixWorld);
@@ -385,7 +447,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       if (tiles) {
         downCam.position.copy(camera.position); downCam.lookAt(camera.position.x, camera.position.y - 1, camera.position.z); downCam.updateMatrixWorld();
         tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer); tiles.update();
-        probeGround(); scanSkyline(); cutNear();
+        probeGround(); scanSkyline(); cutNear(); checkFill();
+        if (fill.state === 'filled' && osm) { osm.group.position.y = nearOffset; osm.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.visible = o.name === 'osm-buildings'; }); }
         if (ready && ground !== null) loadedK = Math.min(1, loadedK + 0.02);
         if (performance.now() - creditT > 1000) {
           creditT = performance.now();
@@ -432,6 +495,12 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     get tiles() { return tiles; }, cityMat,
     /** 0..1: how complete the view of your surroundings is (tiles in view loaded, the street found). */
     get progress() {
+      const sky = (atmoReady ? 1 : 0.5) * (weatherIn || performance.now() - placedAt > 8000 ? 1 : 0.9) * (k > 0.97 || !wantShown ? 1 : 0.98);
+      return Math.min(sky, this.groundProgress);
+    },
+    /** Where the world was last placed (travel waits for the new place, not the old one, to finish). */
+    get placedFor() { return { lat: at.lat, lon: at.lon, t: placedAt }; },
+    get groundProgress() {
       if (source === 'osm' && osm) return osm.progress;
       if (source === 'none' || failed) return 1;
       if (!tiles || !ready) return 0.05;
@@ -450,7 +519,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     debug() {
       const L = clouds.cloudLayers;
-      return { source, at, nearOffset, hiddenNear: tiles ? tiles.group.children.filter((c) => !c.visible).length : 0, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
+      return { fill: `${fill.state} ${fill.why ?? ''}`, groundK: comp.uniforms.get('uGroundK')!.value, skyK: comp.uniforms.get('uSkyK')!.value, night: comp.uniforms.get('uNight')!.value, source, at, nearOffset, hiddenNear: tiles ? tiles.group.children.filter((c) => !c.visible).length : 0, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
         stats: tiles ? { ...(tiles as unknown as { stats: Record<string, number> }).stats } : null, visible: (tiles as unknown as { visibleTiles?: Set<unknown> })?.visibleTiles?.size };
     },
   };

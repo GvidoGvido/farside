@@ -33,10 +33,10 @@ function guessObserver(): Observer {
 function gps(): Promise<Observer | null> {
   return new Promise((res) => {
     if (!navigator.geolocation) return res(null);
-    const t = setTimeout(() => res(null), 6000);
+    const t = setTimeout(() => res(null), 9500);
     navigator.geolocation.getCurrentPosition(
       (p) => { clearTimeout(t); res({ lat: p.coords.latitude, lon: p.coords.longitude, label: `${p.coords.latitude.toFixed(2)}°, ${p.coords.longitude.toFixed(2)}° (GPS)`, source: 'gps' }); },
-      () => { clearTimeout(t); res(null); }, { maximumAge: 3600e3, timeout: 6000 });
+      () => { clearTimeout(t); res(null); }, { enableHighAccuracy: true, maximumAge: 60e3, timeout: 9000 });
   });
 }
 
@@ -99,8 +99,8 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   // start immediately from the timezone; upgrade to GPS in the background if the user allows it
   const obs: Observer = guessObserver();
   meta.innerHTML = `observer <b id="obs" title="Change place">${obs.label}</b> · loading…`;
-  // a place you set by name wins over GPS; otherwise GPS replaces the timezone guess when the browser allows it
-  if ((obs as { source?: string }).source !== 'saved') gps().then((g) => { if (g && obs.source !== 'saved') { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
+  // where you really are: a GPS fix (your coordinates) replaces any guess, a town you once typed included
+  gps().then((g) => { if (g) { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
   // GPS if the browser allows it; otherwise your network's city; the timezone guess only as a last resort
   if ((obs as { source?: string }).source !== 'saved') ipPlace().then((g) => { if (g && obs.source === 'timezone') { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
   document.addEventListener('click', (e) => { const el = (e.target as HTMLElement).closest('#obs') as HTMLElement | null; if (el) placeSearch(el, obs); });

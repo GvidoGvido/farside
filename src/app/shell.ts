@@ -63,7 +63,7 @@ async function landAt(lat: number, lon: number, label: string) {
   closeCard(); v?.closeObject(); if (v?.inSpace) v.setSpace(false);
   Object.assign(obs, { lat, lon, label, source: "travel" });
   homeBtn();
-  await arrive(`Landing at ${label}`, "The ground in 3D, and the sky over it, re-formed for here", { minMs: 1200 });
+  await arrive(`Landing at ${label}`, "The ground in 3D, and the sky over it, re-formed for here", { minMs: 1200, at: { lat, lon } });
 }
 let shellObs: Obs | null = null;
 /**
@@ -77,8 +77,9 @@ async function goTo(dest: string): Promise<string | null> {
   if (lm?.kind === "landmark") { void landAt(lm.lm.lat, lm.lm.lon, lm.lm.name); return `Landing at ${lm.lm.name}…`; }
   const sky = named.find((m) => m.target.kind === "candidate")?.target;
   if (sky?.kind === "candidate" && v && mode !== "ar") {
-    const n = sky.cand.name; closeCard(); v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(n), 400);
-    return `Flying to ${n}…`;
+    const n = sky.cand.name; closeCard(); v.closeObject(); $("cards").replaceChildren();
+    setTimeout(() => v.pick(sky), 250);
+    return `Going to ${n}…`;
   }
   const hit = await findPlace(dest); if (!hit) return null;
   void landAt(hit.lat, hit.lon, hit.label);
@@ -99,7 +100,7 @@ function homeBtn() {
   if (!b) {
     b = document.createElement("button"); b.id = "home-btn"; b.className = "pill"; b.type = "button";
     b.onclick = () => { if (home) { const h = home; home = null; landAt(h.lat, h.lon, h.label).then(() => { home = null; homeBtn(); }); } };
-    document.querySelector("#appbar .brand")?.after(b); // beside the name, clear of the mode switch
+    document.querySelector("#appbar .where")?.after(b); // beside where you are, clear of the mode switch
   }
   const nm = home!.label.replace(/\s*\(.*\)$/, "").split(",")[0].trim();
   b.textContent = /^-?\d/.test(nm) ? "← Back home" : `← Back to ${nm}`;
@@ -107,6 +108,14 @@ function homeBtn() {
 
 export function initShell(opts: ShellOptions) {
   shellObs = opts.obs;
+  // where you are, always: your coordinates (and the place's name when you travelled there)
+  const where = $("where"), fmt = (v: number, p: string, n: string) => `${Math.abs(v).toFixed(4)}°${v >= 0 ? p : n}`;
+  const showWhere = () => {
+    const o = opts.obs, nm = (o as { source?: string }).source === "travel" ? o.label.split(",")[0] : "";
+    where.replaceChildren(); if (nm) { const b = document.createElement("b"); b.textContent = nm; where.append(b); }
+    where.append(`${fmt(o.lat, "N", "S")} ${fmt(o.lon, "E", "W")}`);
+  };
+  showWhere(); setInterval(showWhere, 1000);
   const { obs } = opts;
   if (!opts.phone) $("appbar").querySelector<HTMLButtonElement>('[data-mode="ar"]')!.hidden = true;
   if (!document.body.classList.contains("ar")) { const go = () => { const u = universe(); if (u) u.screenMode(); else setTimeout(go, 200); }; go(); }
@@ -150,7 +159,15 @@ export function initShell(opts: ShellOptions) {
     b.querySelector("span")!.textContent = title; b.querySelector("small")!.textContent = sub;
     b.onclick = () => { showTravel(false); go(); }; return b;
   };
+  function fillUp() {
+    const o = { lat: shellObs!.lat, lon: shellObs!.lon, elevationM: 0 }, now = new Date();
+    const up = (["Moon", "Venus", "Mars", "Jupiter", "Saturn", "Mercury", "Sun"] as SolarSystemBody[])
+      .map((b) => ({ b, p: position(b, now, o) })).filter((x) => x.p.altApparent > 0).sort((a, b) => a.p.mag - b.p.mag);
+    $("travel-up").replaceChildren(...(up.length ? up.map(({ b, p }) => dest(b === "Moon" || b === "Sun" ? `The ${b}` : b, `${compass(p.az)}, ${Math.round(p.altApparent)}° up`, () => { void goTo(b); }))
+      : [Object.assign(document.createElement("span"), { className: "t-empty", textContent: "Nothing bright is up right now; type the Moon or a planet above" })]));
+  }
   function fillNear() {
+    fillUp();
     const L = universe()?.landmarks ?? [];
     const pick = [...L.filter((l) => l.kind === "peak" && l.elevation).sort((a, b) => (b.elevation ?? 0) - (a.elevation ?? 0)).slice(0, 5),
       ...L.filter((l) => l.kind === "place" && l.sub !== "village").sort((a, b) => a.distM - b.distM).slice(0, 3)];
@@ -161,9 +178,9 @@ export function initShell(opts: ShellOptions) {
     e.preventDefault();
     const q = $<HTMLInputElement>("travel-q"), text = q.value.trim(); if (!text) return;
     tmsg.textContent = "Finding it…";
-    const hit = await findPlace(text);
-    if (!hit) { tmsg.textContent = navigator.onLine ? `Couldn't find “${text}”` : "Searching needs a connection"; return; }
-    q.value = ""; showTravel(false); landAt(hit.lat, hit.lon, hit.label);
+    const did = await goTo(text.replace(/^(?:the|a|an)\s+/i, ""));
+    if (!did) { tmsg.textContent = navigator.onLine ? `Couldn't find “${text}”` : "Searching needs a connection"; return; }
+    q.value = ""; showTravel(false);
   });
   sheet.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => { if (b.dataset.id === "help" || b.dataset.id === "align") showSheet(false); }));
 
@@ -216,6 +233,7 @@ export function initShell(opts: ShellOptions) {
   addEventListener("farside:inspect", (e) => {
     const t = (e as CustomEvent<AnnotationTarget>).detail, u = universe();
     if (!tsheet.hidden) showTravel(false); // the card takes over
+    $("cards").replaceChildren(); // one panel on the left at a time
     // planets, stars and the Moon open in the universe (the object swells up beside the panel); everything else is
     // turned to where it really is in the sky, and its facts branch off it there
     if (t.kind !== "candidate" && u) { u.closeObject(); const d = u.annot.dirOf(t); if (d && mode !== "ar") u.turnToDir(d); }
@@ -245,7 +263,7 @@ export function initShell(opts: ShellOptions) {
         if (!v || mode === "ar") return null;
         const body = (SOLAR_SYSTEM as readonly string[]).includes(n);
         if (!body && tt.cand.kind !== "star") return null;
-        return { label: body ? `Fly to ${n}` : `Fly toward ${n}`, go: () => { v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(n), 400); } };
+        return { label: `See ${n} in 3D space`, go: () => { v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(n), 400); } };
       },
       close: () => universe()?.closeObject(),
       mentions: (text) => universe()?.annot.mentions(text) ?? [],
@@ -346,6 +364,7 @@ async function ask(question: string, obs: Obs) {
   $<HTMLButtonElement>("go").disabled = true;
   document.body.classList.add("asking");
   const c = card(question);
+  closeCard(); universe()?.closeObject(); // one panel on the left at a time
   $("cards").replaceChildren(c.el);
   const observer = { lat: obs.lat, lon: obs.lon, elevationM: 0 };
   const t0 = performance.now();

@@ -27,6 +27,7 @@
 
     <header id="appbar" class="app-only">
       <div class="brand">Farside</div>
+      <div class="where" id="where" title="Where you are"></div>
       <div class="modes" role="tablist" aria-label="View">
         <button role="tab" data-mode="sky" aria-selected="true">Here</button>
         <button role="tab" data-mode="space" aria-selected="false">Space</button>
@@ -59,14 +60,16 @@
 
     <section id="travel" class="sheet" hidden aria-label="Travel">
       <div class="t-k">Travel</div>
-      <form class="t-search"><input id="travel-q" placeholder="A place on Earth: a town, a peak, an address…" autocomplete="off" aria-label="Search a place on Earth" /><button>Go</button></form>
+      <form class="t-search"><input id="travel-q" placeholder="A town, a peak, an address, or the Moon…" autocomplete="off" aria-label="Search a place on Earth" /><button>Go</button></form>
       <div class="t-msg" id="travel-msg"></div>
-      <div class="t-k">Nearby</div>
+      <div class="t-k">Up there now</div>
+      <div class="t-list" id="travel-up"></div>
+      <div class="t-k">Nearby on the ground</div>
       <div class="t-list" id="travel-near"><span class="t-empty">Peaks and towns around you appear here</span></div>
     </section>
 
+    <aside id="cards" class="app-only" aria-live="polite"></aside>
     <main class="dock app-only">
-      <div id="cards" aria-live="polite"></div>
       <div class="chips" id="chips"></div>
       <form class="ask" id="ask">
         <input id="q" placeholder="Ask about anything you see, or where to go…" autocomplete="off" aria-label="Ask Farside" />
