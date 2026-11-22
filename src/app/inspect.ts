@@ -12,7 +12,8 @@ import { DSO as DSO_FACTS, STAR as STAR_FACTS } from "../universe/facts.js";
 import { PLANET } from "../engine/reference";
 import { altAzOfJ2000, compass, position, riseSet, riseSetJ2000, SOLAR_SYSTEM, type Observer, type SolarSystemBody } from "../engine/sky";
 import type { Source, createGuide } from "../ai/guide";
-import { lead, wikiFor } from "./wiki";
+import { lead, sameName, wikiFor } from "./wiki";
+import { meansHere, travelRequest } from "./travel-intent";
 import { bodyOnHorizon, skyOver } from "./horizon";
 import type { Landmark } from "../universe/landmarks";
 
@@ -28,6 +29,8 @@ export type CardContext = {
   anchor: (t: AnnotationTarget) => Anchor | null;
   show: (t: AnnotationTarget) => void;
   fly: (body: SolarSystemBody) => void;
+  /** goes wherever a travel request names (a place on Earth, on your horizon, or in the sky); null when it can't be found */
+  goTo: (dest: string) => Promise<string | null>;
   /** where this thing can take you: a place on Earth to land at, or a body to fly to in 3D space (null: nowhere) */
   travel: (t: AnnotationTarget) => { label: string; go: () => void } | null;
   close: () => void;
@@ -439,6 +442,24 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
   }
   async function converse(q: string, stay = false) {
     q = q.trim(); if (!q || busy || !alive) return;
+    // "take me there", "can you take me to Zermatt?": go, rather than talk about going
+    const dest = travelRequest(q);
+    if (dest) {
+      const here = meansHere(dest) || sameName(dest, c.title);
+      if (!here || trip) {
+        busy = true; input.value = "";
+        const turn = document.createElement("div"); turn.className = "msg";
+        turn.innerHTML = `<div class="you"></div><div class="acts"></div>`;
+        turn.querySelector(".you")!.textContent = q; thread.append(turn);
+        const say = (text: string) => { const n = document.createElement("div"); n.className = "did"; n.textContent = text; turn.querySelector(".acts")!.append(n); scroll.scrollTop = scroll.scrollHeight; };
+        if (here && trip) { say(`${trip.label}…`); setTimeout(() => { if (alive) { close(); trip.go(); } }, 700); busy = false; return; }
+        say(`Finding ${dest}…`);
+        const did = await ctx.goTo(dest);
+        busy = false;
+        if (alive) say(did ?? `I couldn't find ${dest} on the map or in the sky. Try a town or a peak's full name.`);
+        return;
+      }
+    }
     // another thing named: the guide goes there (turns the view, opens it) and answers there, unless it is a comparison
     const other = stay ? null : ctx.mentions(q).map((m) => m.target).find((x) => x.kind !== "cloud" && !ctx.same(x, t));
     if (other && !COMPARE.test(q)) { hop(other, q); return; }
@@ -503,7 +524,7 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
       ];
       removeBranches(); removeBranches = branchesOverlay([...more, ...c.branches], () => ctx.anchor(t), pickBranch);
       const src2 = document.createElement("a"); src2.className = "wiki"; src2.href = a.url; src2.target = "_blank"; src2.rel = "noopener";
-      src2.textContent = `Wikipedia${a.lang !== "en" ? ` (${a.lang})` : ""} · ${a.title} ↗`;
+      src2.textContent = `Read more on Wikipedia${a.lang !== "en" ? ` (${a.lang})` : ""}`;
       el.querySelector(".stats")!.after(src2);
     });
   }

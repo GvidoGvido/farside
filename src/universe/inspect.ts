@@ -328,7 +328,7 @@ export function buildHologram(c: Candidate, data: Data, sky: Sky, tex: Record<st
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: new THREE.Color(cols[j * 3], cols[j * 3 + 1], cols[j * 3 + 2]), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
       sp.position.set(pts[j * 3], pts[j * 3 + 1], pts[j * 3 + 2]); sp.scale.setScalar(sizes[j] * (k === i ? 2.4 : 1.6)); model.add(sp);
       // depth stalk to the sight-line plane makes distance legible
-      const stalk = new THREE.Line(new THREE.BufferGeometry().setFromPoints([sp.position.clone(), new THREE.Vector3(sp.position.x, sp.position.y, 0)]), new THREE.LineBasicMaterial({ color: k === i ? 0x46e3c8 : 0x8fe8ff, transparent: true, opacity: 0.35 }));
+      const stalk = new THREE.Line(new THREE.BufferGeometry().setFromPoints([sp.position.clone(), new THREE.Vector3(sp.position.x, sp.position.y, 0)]), new THREE.LineBasicMaterial({ color: k === i ? 0x8ab4f8 : 0x8fe8ff, transparent: true, opacity: 0.35 }));
       model.add(stalk);
     });
     if (con) {
@@ -374,7 +374,7 @@ export function buildHologram(c: Candidate, data: Data, sky: Sky, tex: Record<st
     const scale = comet ? 0.16 / Math.max(...pts.map((p) => p.length()), AU_KM) : 0.16 / lim;
     const model = new THREE.Group(); spin.add(model);
     const toM = (p: THREE.Vector3) => new THREE.Vector3(p.x, p.z, -p.y).multiplyScalar(scale); // ecliptic-ish: equator plane horizontal
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.filter((p) => comet || p.length() < lim * 1.15).map(toM)), new THREE.LineBasicMaterial({ color: comet ? 0xa8ffd8 : 0x46e3c8, transparent: true, opacity: 0.8 }));
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.filter((p) => comet || p.length() < lim * 1.15).map(toM)), new THREE.LineBasicMaterial({ color: comet ? 0xa8ffd8 : 0x8ab4f8, transparent: true, opacity: 0.8 }));
     model.add(line);
     const ring = (r: number, op: number, col = 0xf4f1ea) => { const m = new THREE.Mesh(new THREE.TorusGeometry(r, 0.0006, 6, 128), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: op })); m.rotation.x = Math.PI / 2; model.add(m); return m; };
     const now = (() => { const t0 = Date.parse(eph.start + 'T00:00:00Z'); const f = (d.getTime() - t0) / 86400000; const i = Math.max(0, Math.min(days - 2, Math.floor(f))); return pts[i].clone().lerp(pts[i + 1], f - i); })();
@@ -414,7 +414,7 @@ export function buildHologram(c: Candidate, data: Data, sky: Sky, tex: Record<st
     tick = (t) => { cloud.tick(t); spin.position.y = Math.sin(t * 0.6) * 0.004; };
   } else {
     // DSO / exoplanet host: a stylised glow at the object's colour with a measuring ring
-    const col = c.kind === 'exohost' ? 0x46e3c8 : 0xbfd0ff;
+    const col = c.kind === 'exohost' ? 0x8ab4f8 : 0xbfd0ff;
     addGlow(0.5, col, 0.7);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.001, 6, 128), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5 })); spin.add(ring);
     if (c.kind === 'exohost') {

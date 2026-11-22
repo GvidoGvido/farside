@@ -3,12 +3,12 @@ import * as THREE from 'three';
 import { appWording } from './wording.js';
 
 export const FONT = {
-  mono: "'IBM Plex Mono', ui-monospace, Menlo, monospace",
+  mono: "ui-monospace, 'SF Mono', Menlo, monospace",
   // names: the same face as the app (the name 'serif' is historical)
-  serif: "'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif",
-  sans: "'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif",
+  serif: "'Google Sans Flex', 'Helvetica Neue', Arial, sans-serif",
+  sans: "'Google Sans Flex', 'Helvetica Neue', Arial, sans-serif",
 };
-export const COL = { white: '#eaf3f3', dim: 'rgba(234,243,243,0.58)', faint: 'rgba(234,243,243,0.34)', amber: '#46e3c8', cyan: '#8fe8ff', red: '#ff6a4d' };
+export const COL = { white: '#eaf3f3', dim: 'rgba(234,243,243,0.58)', faint: 'rgba(234,243,243,0.34)', amber: '#8ab4f8', cyan: '#8fe8ff', red: '#ff6a4d' };
 
 export async function fontsReady() {
   try {
@@ -30,8 +30,8 @@ export function label(runs: Run[], height: number, opts: { align?: 'left' | 'cen
   c.width = Math.ceil(w + pad * 2); c.height = Math.ceil(h);
   if (opts.backdrop) {
     // a clean rounded glass panel behind the text: readable over any sky
-    const i = pad * 0.45, r = 12 * scale;
-    g.fillStyle = 'rgba(13,16,19,0.72)'; g.beginPath(); g.roundRect(i, i, c.width - i * 2, c.height - i * 2, r); g.fill();
+    const i = pad * 0.45;
+    g.fillStyle = 'rgba(20,22,26,0.7)'; g.beginPath(); g.roundRect(i, i, c.width - i * 2, c.height - i * 2, Math.min((c.height - i * 2) / 2, 22 * scale)); g.fill();
     g.strokeStyle = 'rgba(255,255,255,0.09)'; g.lineWidth = scale; g.stroke();
   }
   let y = pad;
@@ -54,8 +54,8 @@ export function label(runs: Run[], height: number, opts: { align?: 'left' | 'cen
   return s;
 }
 // small print on 3D labels: the app's own face, sentence case (the name 'mono' is historical)
-export const mono = (text: string, size: number, color = COL.white, _track = 1.5): Run => ({ text, font: `500 {s}px ${FONT.sans}`, color, size: size * 1.12, upper: false });
-export const serif = (text: string, size: number, color = COL.white, italic = false): Run => ({ text, font: `${italic ? 500 : 600} {s}px ${FONT.serif}`, color, size: size * 0.84 });
+export const mono = (text: string, size: number, color = COL.white, _track = 1.5): Run => ({ text, font: `450 {s}px ${FONT.sans}`, color, size: size * 1.12, upper: false });
+export const serif = (text: string, size: number, color = COL.white, italic = false): Run => ({ text, font: `500 {s}px ${FONT.serif}`, color, size: size * 0.84 });
 
 /** A flat panel drawn with a callback on a canvas, returned as a mesh of world width `w`. */
 export function panel(wPx: number, hPx: number, wWorld: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void, ss = 1) {

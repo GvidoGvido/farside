@@ -8,6 +8,7 @@ import type { Landmark } from "../universe/landmarks";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
 import { showCard, closeCard, askOnOpen, type Anchor } from "./inspect";
 import { arrive } from "./veil";
+import { meansHere, travelRequest } from "./travel-intent";
 import { classify, hourAt, totalCover, trend, type Forecast } from "../engine/weather";
 import type { AnnotationTarget } from "../universe/annotate.js";
 import type { Data } from "../universe/data.js";
@@ -65,6 +66,24 @@ async function landAt(lat: number, lon: number, label: string) {
   await arrive(`Landing at ${label}`, "The ground in 3D, and the sky over it, re-formed for here", { minMs: 1200 });
 }
 let shellObs: Obs | null = null;
+/**
+ * Goes wherever a travel request names: a place on your horizon or anywhere on Earth (you land there), or something in
+ * the sky (you fly out into 3D space toward it). Resolves with what it is doing, or null when it can't find the place.
+ */
+async function goTo(dest: string): Promise<string | null> {
+  const v = universe();
+  const named = (v?.annot.mentions(dest) ?? []).filter((m) => m.target.kind !== "cloud" && m.len >= dest.length * 0.6);
+  const lm = named.find((m) => m.target.kind === "landmark")?.target;
+  if (lm?.kind === "landmark") { void landAt(lm.lm.lat, lm.lm.lon, lm.lm.name); return `Landing at ${lm.lm.name}…`; }
+  const sky = named.find((m) => m.target.kind === "candidate")?.target;
+  if (sky?.kind === "candidate" && v && mode !== "ar") {
+    const n = sky.cand.name; closeCard(); v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(n), 400);
+    return `Flying to ${n}…`;
+  }
+  const hit = await findPlace(dest); if (!hit) return null;
+  void landAt(hit.lat, hit.lon, hit.label);
+  return `Landing at ${hit.label}…`;
+}
 /** A place on Earth by name (Open-Meteo's free geocoder, from GeoNames). */
 async function findPlace(name: string): Promise<{ lat: number; lon: number; label: string } | null> {
   try {
@@ -217,6 +236,7 @@ export function initShell(opts: ShellOptions) {
         if (tt.kind === "candidate") setTimeout(() => v.turnTo(tt.cand.name), 50);
         else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d); }
       },
+      goTo,
       fly: (body) => { const v = universe(); if (!v) return; closeCard(); v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(body), 400); },
       travel: (tt) => {
         if (tt.kind === "landmark") return { label: `Travel to ${tt.lm.name}`, go: () => landAt(tt.lm.lat, tt.lm.lon, tt.lm.name) };
@@ -310,11 +330,11 @@ async function ask(question: string, obs: Obs) {
   // the guide turns to it, opens it, and the answer continues in its panel, where you can keep talking about it
   const u0 = universe();
   const named = u0?.annot.mentions(question).filter((m) => m.target.kind !== "cloud") ?? [];
-  // "take me to Zermatt": a place on Earth (anything the sky doesn't know by name) → land there
-  const goTo = /^(?:take me to|travel to|fly to|go to|land (?:at|in|on))\s+(.+?)[?.!]*$/i.exec(question);
-  if (goTo && !named.length) {
-    const hit = await findPlace(goTo[1]);
-    if (hit) { $("cards").replaceChildren(); landAt(hit.lat, hit.lon, hit.label); return; }
+  // "take me to Zermatt", "can you fly me to Mars?": go there (a place on Earth, on your horizon, or in the sky)
+  const dest = travelRequest(question);
+  if (dest && !meansHere(dest)) {
+    const did = await goTo(dest);
+    if (did) { $("cards").replaceChildren(); document.body.classList.remove("asking"); return; }
   }
   const nearRef = /\b(near|next to|beside|by|left of|right of|above|below)\b/i.test(question);
   if (u0 && named.length === 1 && !nearRef && !(mode === "space" && /\b(take me|fly|go to|travel|land)\b/i.test(question))) {

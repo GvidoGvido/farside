@@ -424,7 +424,7 @@ export class ParallaxSystem extends createSystem({}) {
     this.reticle.renderOrder = 40; this.hud.add(this.reticle);
     // targeting brackets (unit size, scaled per target)
     this.brackets = new THREE.Group();
-    const m = new THREE.LineBasicMaterial({ color: 0x46e3c8, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
+    const m = new THREE.LineBasicMaterial({ color: 0x8ab4f8, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false });
     const L = 0.32;
     for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
       const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(sx, sy - sy * L, 0), new THREE.Vector3(sx, sy, 0), new THREE.Vector3(sx - sx * L, sy, 0)]);
@@ -474,10 +474,10 @@ export class ParallaxSystem extends createSystem({}) {
   /** Glass button with a line icon; amber when active. */
   private paintButton(b: { mesh: THREE.Mesh; id: string }, on: boolean) {
     const u = b.mesh.userData; if (u.on === on) return; u.on = on;
-    const g = (u.c as HTMLCanvasElement).getContext('2d')!, acc = on ? '#46e3c8' : '#f4f1ea';
+    const g = (u.c as HTMLCanvasElement).getContext('2d')!, acc = on ? '#8ab4f8' : '#f4f1ea';
     g.clearRect(0, 0, 256, 320);
     g.beginPath(); g.arc(128, 118, 104, 0, Math.PI * 2); g.fillStyle = on ? 'rgba(52,36,12,0.96)' : 'rgba(16,19,27,0.96)'; g.fill();
-    g.lineWidth = 5; g.strokeStyle = on ? '#46e3c8' : 'rgba(244,241,234,0.45)'; g.stroke();
+    g.lineWidth = 5; g.strokeStyle = on ? '#8ab4f8' : 'rgba(244,241,234,0.45)'; g.stroke();
     g.strokeStyle = acc; g.fillStyle = acc; g.lineWidth = 7; g.lineCap = 'round';
     const C = (x: number, y: number, r: number, fill = false) => { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); fill ? g.fill() : g.stroke(); };
     if (b.id === 'voice') { g.beginPath(); g.arc(112, 118, 26, 0, Math.PI * 2); g.stroke(); g.beginPath(); g.moveTo(72, 178); g.quadraticCurveTo(112, 140, 152, 178); g.stroke(); if (on) { g.beginPath(); g.arc(150, 112, 30, -0.8, 0.8); g.stroke(); g.beginPath(); g.arc(150, 112, 50, -0.8, 0.8); g.stroke(); } }
@@ -485,7 +485,7 @@ export class ParallaxSystem extends createSystem({}) {
     if (b.id === 'ground') { g.beginPath(); g.moveTo(56, 128); g.lineTo(200, 128); g.stroke(); for (const [x, y, r] of [[92, 86, 6], [140, 70, 4], [170, 98, 5]]) C(x, y, r, true); g.globalAlpha = on ? 0.25 : 0.7; for (const [x, y] of [[100, 160], [150, 172]]) C(x, y, 4, true); g.globalAlpha = 1; }
     if (b.id === 'room') { g.beginPath(); g.arc(128, 118, 46, Math.PI * 0.5, Math.PI * 1.5); g.fill(); C(128, 118, 46); }
     if (b.id === 'cmb') { for (const [r, a] of [[22, 1], [40, 0.6], [58, 0.3]] as [number, number][]) { g.globalAlpha = a; C(128, 118, r); } g.globalAlpha = 1; C(128, 118, 6, true); }
-    if (b.id === 'help') { g.font = `500 120px 'IBM Plex Sans', sans-serif`; g.textAlign = 'center'; g.fillText('?', 128, 160); }
+    if (b.id === 'help') { g.font = `500 120px 'Google Sans Flex', sans-serif`; g.textAlign = 'center'; g.fillText('?', 128, 160); }
     if (b.id === 'space') { for (const [x, y, r] of [[78, 150, 16], [118, 112, 10], [150, 86, 6], [174, 68, 3.5]]) C(x, y, r, true); g.lineWidth = 3; g.globalAlpha = 0.5; g.beginPath(); g.moveTo(78, 150); g.lineTo(186, 58); g.stroke(); g.globalAlpha = 1; }
     if (b.id === 'deep') { for (const [x, y, r] of [[96, 92, 9], [150, 80, 6], [168, 132, 10], [110, 150, 6], [132, 116, 4], [80, 128, 4]]) C(x, y, r, true); }
     if (b.id === 'align') { C(128, 118, 40); for (const [x0, y0, x1, y1] of [[128, 50, 128, 86], [128, 150, 128, 186], [60, 118, 96, 118], [160, 118, 196, 118]]) { g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); } C(128, 118, 7, true); }
@@ -494,7 +494,7 @@ export class ParallaxSystem extends createSystem({}) {
     if (b.id === 'close') { g.lineWidth = 9; g.beginPath(); g.moveTo(100, 90); g.lineTo(156, 146); g.moveTo(156, 90); g.lineTo(100, 146); g.stroke(); }
     if (b.id === 'epoch') { g.beginPath(); g.moveTo(92, 66); g.lineTo(164, 66); g.lineTo(128, 118); g.closePath(); g.stroke(); g.beginPath(); g.moveTo(92, 170); g.lineTo(164, 170); g.lineTo(128, 118); g.closePath(); g.stroke(); for (const [x, y] of [[128, 150], [116, 160], [140, 160], [128, 96]]) C(x, y, 4, true); }
     if (b.id === 'now') { C(128, 118, 12, true); g.lineWidth = 5; g.globalAlpha = 0.7; C(128, 118, 34); g.globalAlpha = 0.35; C(128, 118, 56); g.globalAlpha = 1; }
-    g.font = `600 34px 'IBM Plex Mono', monospace`; g.textAlign = 'center'; g.fillStyle = on ? '#46e3c8' : 'rgba(244,241,234,0.92)';
+    g.font = `600 34px ui-monospace, monospace`; g.textAlign = 'center'; g.fillStyle = on ? '#8ab4f8' : 'rgba(244,241,234,0.92)';
     g.fillText(String(u.text).toUpperCase(), 128, 296);
     (u.tex as THREE.Texture).needsUpdate = true;
   }
@@ -1103,7 +1103,7 @@ export class ParallaxSystem extends createSystem({}) {
       if (con) this.flashCon(con.name);
     } else if (this.unfold < 0.5 && (c.kind === 'planet' || c.kind === 'moon' || ((c.kind === 'comet' || c.kind === 'asteroid') && data.small))) {
       // its real path across the stars, ±45 days (from the ephemeris); a sky-view idea, so not in 3D space where it sits up close
-      color = 0x46e3c8;
+      color = 0x8ab4f8;
       let prev: THREE.Vector3 | null = null;
       const ephT = c.kind === 'comet' || c.kind === 'asteroid' ? smallEphemeris(data.small!) : data.eph;
       if (c.kind === 'comet') color = 0xa8ffd8;
@@ -1132,17 +1132,17 @@ export class ParallaxSystem extends createSystem({}) {
         prev = n.clone();
       }
     } else if (c.kind === 'dso' && PHOTO_FOV[DSOS[c.index].id]) {
-      color = 0x46e3c8;
+      color = 0x8ab4f8;
       const v = c.dir.clone().normalize(), e = new THREE.Vector3(0, 0, 1).cross(v).normalize(), n = new THREE.Vector3().crossVectors(v, e);
       const rad = Math.tan(PHOTO_FOV[DSOS[c.index].id] * 0.42 * DEG);
       for (let k = 0; k < 96; k++) { const a0 = (k / 96) * Math.PI * 2, a1 = ((k + 1) / 96) * Math.PI * 2; push(v.clone().addScaledVector(e, Math.cos(a0) * rad).addScaledVector(n, Math.sin(a0) * rad).normalize(), v.clone().addScaledVector(e, Math.cos(a1) * rad).addScaledVector(n, Math.sin(a1) * rad).normalize()); }
     } else if (c.kind === 'dso') {
-      color = 0x46e3c8;
+      color = 0x8ab4f8;
       const line = this.sky.dsoGroup.children[c.index * 2] as THREE.Line;
       const p = line.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < p.count - 1; i++) pts.push(p.getX(i), p.getY(i), p.getZ(i), p.getX(i + 1), p.getY(i + 1), p.getZ(i + 1));
     } else if (c.kind === 'exohost' || c.kind === 'probe' || c.kind === 'sun') {
-      color = c.kind === 'probe' ? 0x8fe8ff : 0x46e3c8;
+      color = c.kind === 'probe' ? 0x8fe8ff : 0x8ab4f8;
       const v = c.dir.clone().normalize(), e = new THREE.Vector3(0, 0, 1).cross(v).normalize(), n = new THREE.Vector3().crossVectors(v, e);
       const rad = c.kind === 'sun' ? 0.012 : 0.008;
       for (let k = 0; k < 64; k++) { const a0 = (k / 64) * Math.PI * 2, a1 = ((k + 1) / 64) * Math.PI * 2; push(v.clone().addScaledVector(e, Math.cos(a0) * rad).addScaledVector(n, Math.sin(a0) * rad).normalize(), v.clone().addScaledVector(e, Math.cos(a1) * rad).addScaledVector(n, Math.sin(a1) * rad).normalize()); }
@@ -1264,7 +1264,7 @@ export class ParallaxSystem extends createSystem({}) {
       const dir = this.worldDir(this.lock);
       this.shock.mesh.position.copy(this.head).addScaledVector(dir, 7.9); this.shock.mesh.lookAt(this.head);
       this.shock.mesh.scale.setScalar(0.25 + k * 1.6); this.shock.mat.uniforms.uK.value = k;
-      this.shock.mat.uniforms.uCol.value.setHex(this.lock.kind === 'probe' ? 0x8fe8ff : this.lock.kind === 'satellite' ? 0xbfffe6 : 0x46e3c8);
+      this.shock.mat.uniforms.uCol.value.setHex(this.lock.kind === 'probe' ? 0x8fe8ff : this.lock.kind === 'satellite' ? 0xbfffe6 : 0x8ab4f8);
     }
     // sound follows your head; now and then a real bright star above you rings from where it is
     sfx.listener(this.head, this.fwd, new THREE.Vector3(0, 1, 0).applyQuaternion(q));

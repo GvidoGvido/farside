@@ -65,7 +65,7 @@ class OneHand {
     this.bones = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 6, 1, true), boneMat, BONES.length);
     this.joints = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.7, depthWrite: false }), JOINTS.length);
     for (const o of [this.bones, this.joints]) { o.frustumCulled = false; o.renderOrder = ON_TOP + 2; this.skel.add(o); }
-    this.tips = [THUMB_TIP, INDEX_TIP].map(() => new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: 0x46e3c8, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending })));
+    this.tips = [THUMB_TIP, INDEX_TIP].map(() => new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, color: 0x8ab4f8, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending })));
     for (const t of this.tips) { t.renderOrder = ON_TOP + 3; this.group.add(t); }
     this.space.matrixAutoUpdate = false;
     this.group.add(this.skel, this.space); this.group.visible = false;

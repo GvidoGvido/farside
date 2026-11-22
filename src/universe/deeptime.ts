@@ -55,19 +55,19 @@ export function deepTime(onMilestone: (m: (typeof MILESTONES)[number]) => void) 
     g.fillStyle = 'rgba(6,8,12,0.9)'; g.beginPath(); g.roundRect(8, 18, DW - 16, DH - 30, 40); g.fill(); g.strokeStyle = 'rgba(244,241,234,0.18)'; g.lineWidth = 3; g.stroke();
     g.strokeStyle = 'rgba(244,241,234,0.28)'; g.lineWidth = 6; g.lineCap = 'round'; g.beginPath(); g.moveTo(L, cy); g.lineTo(Rr, cy); g.stroke();
     g.strokeStyle = 'rgba(255,181,71,0.85)'; g.beginPath(); g.moveTo(X(0), cy); g.lineTo(x, cy); g.stroke(); // travelled
-    g.textAlign = 'center'; g.font = `600 26px 'IBM Plex Mono', monospace`;
+    g.textAlign = 'center'; g.font = `600 26px ui-monospace, monospace`;
     for (const t of [-200000, -100000, -50000, -10000, -1000, 0, 1000, 10000, 50000, 100000, 200000]) {
-      const tx = X(toU(t)), big = t === 0; g.fillStyle = big ? '#46e3c8' : 'rgba(244,241,234,0.6)';
+      const tx = X(toU(t)), big = t === 0; g.fillStyle = big ? '#8ab4f8' : 'rgba(244,241,234,0.6)';
       g.fillRect(tx - (big ? 2.5 : 1.5), cy - (big ? 26 : 16), big ? 5 : 3, big ? 52 : 32);
       g.fillText(t === 0 ? 'NOW' : `${t > 0 ? '+' : '−'}${Math.abs(t) >= 1000 ? Math.abs(t) / 1000 + 'K' : Math.abs(t)}`, tx, cy + 54);
     }
-    g.fillStyle = 'rgba(244,241,234,0.45)'; g.font = `500 18px 'IBM Plex Mono', monospace`; g.textAlign = 'left'; g.fillText('◂ PAST', L - 10, 44); g.textAlign = 'right'; g.fillText('FUTURE ▸', Rr + 10, 44);
+    g.fillStyle = 'rgba(244,241,234,0.45)'; g.font = `500 18px ui-monospace, monospace`; g.textAlign = 'left'; g.fillText('◂ PAST', L - 10, 44); g.textAlign = 'right'; g.fillText('FUTURE ▸', Rr + 10, 44);
     for (const m of MILESTONES) { g.fillStyle = 'rgba(143,232,255,0.9)'; g.beginPath(); g.arc(X(toU(m.y)), cy, 7, 0, Math.PI * 2); g.fill(); }
     // cursor: a bright knob with a halo
     const halo = g.createRadialGradient(x, cy, 0, x, cy, 44); halo.addColorStop(0, 'rgba(255,200,110,0.65)'); halo.addColorStop(1, 'rgba(255,181,71,0)');
     g.fillStyle = halo; g.beginPath(); g.arc(x, cy, 44, 0, Math.PI * 2); g.fill();
     g.fillStyle = '#fff6e4'; g.beginPath(); g.arc(x, cy, grabbed ? 19 : 15, 0, Math.PI * 2); g.fill();
-    g.strokeStyle = '#46e3c8'; g.lineWidth = 5; g.stroke();
+    g.strokeStyle = '#8ab4f8'; g.lineWidth = 5; g.stroke();
     dt2.needsUpdate = true;
   }
 

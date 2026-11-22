@@ -18,7 +18,7 @@ const Z0 = 0.45, L = 42;
 const H = 0.2, TH0 = Math.atan(H / Z0), TH1 = Math.atan(H / L);
 const zOf = (f: number) => H / Math.tan(TH0 + (TH1 - TH0) * f);
 
-export function buildBeam(lightSeconds: number, endText: string, color = 0x46e3c8) {
+export function buildBeam(lightSeconds: number, endText: string, color = 0x8ab4f8) {
   const g = new THREE.Group(); g.name = 'beam';
   const D = Math.max(lightSeconds, 2);
   const zAt = (ls: number) => zOf(Math.log(Math.max(ls, 1)) / Math.log(D));

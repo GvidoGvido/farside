@@ -115,10 +115,10 @@ export function warp(head: THREE.Vector3, fwd: THREE.Vector3) {
 export function distanceShells(trueDepth: (ly: number) => number) {
   const g = new THREE.Group(); g.name = 'shells';
   const items: { ring: THREE.LineLoop; ly: number; tag: THREE.Sprite }[] = [];
-  const mk = (text: string) => { const c = document.createElement('canvas'); c.width = 512; c.height = 64; const x = c.getContext('2d')!; x.font = "500 30px 'IBM Plex Mono', monospace"; x.fillStyle = 'rgba(255,181,71,0.85)'; x.textAlign = 'center'; x.fillText(text.toUpperCase(), 256, 42); const t = new THREE.CanvasTexture(c); return new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false, depthWrite: false })); };
+  const mk = (text: string) => { const c = document.createElement('canvas'); c.width = 512; c.height = 64; const x = c.getContext('2d')!; x.font = "500 30px ui-monospace, monospace"; x.fillStyle = 'rgba(255,181,71,0.85)'; x.textAlign = 'center'; x.fillText(text.toUpperCase(), 256, 42); const t = new THREE.CanvasTexture(c); return new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, depthTest: false, depthWrite: false })); };
   for (const [ly, text] of [[10, '10 light-years'], [50, '50 light-years'], [100, '100 light-years'], [500, '500 light-years'], [1000, '1,000 light-years']] as [number, string][]) {
     const pts: THREE.Vector3[] = []; for (let k = 0; k < 256; k++) { const a = (k / 256) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a), 0, Math.sin(a))); }
-    const ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x46e3c8, transparent: true, opacity: 0, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const ring = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x8ab4f8, transparent: true, opacity: 0, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
     ring.renderOrder = 2; g.add(ring);
     const tag = mk(text); tag.renderOrder = 2; g.add(tag);
     items.push({ ring, ly, tag });

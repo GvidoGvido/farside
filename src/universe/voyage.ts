@@ -189,7 +189,7 @@ function unmeasuredStars(count: number) {
 
 // ---------------------------------------------------------------- the voyage
 function beaconTex(gold: boolean) { return canvasTex(128, 128, (g) => { const r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, gold ? 'rgba(255,230,170,1)' : 'rgba(200,240,255,1)'); r.addColorStop(0.15, gold ? 'rgba(255,190,90,0.6)' : 'rgba(140,220,255,0.55)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); g.strokeStyle = gold ? 'rgba(255,210,140,0.9)' : 'rgba(170,235,255,0.9)'; g.lineWidth = 3; g.beginPath(); g.arc(64, 64, 30, 0, Math.PI * 2); g.stroke(); }); }
-function tagTex(text: string, sub: string) { return canvasTex(768, 128, (g) => { g.textAlign = 'center'; g.fillStyle = 'rgba(244,241,234,0.95)'; g.font = "italic 400 52px 'Archivo', Georgia, serif"; g.fillText(text, 384, 62); g.fillStyle = 'rgba(255,181,71,0.9)'; g.font = "500 22px 'IBM Plex Mono', monospace"; g.fillText(sub.toUpperCase(), 384, 108); }); }
+function tagTex(text: string, sub: string) { return canvasTex(768, 128, (g) => { g.textAlign = 'center'; g.fillStyle = 'rgba(244,241,234,0.95)'; g.font = "italic 400 52px 'Archivo', Georgia, serif"; g.fillText(text, 384, 62); g.fillStyle = 'rgba(255,181,71,0.9)'; g.font = "500 22px ui-monospace, monospace"; g.fillText(sub.toUpperCase(), 384, 108); }); }
 
 export function voyage(sky: THREE.Object3D, measuredEdge: number) {
   // everything here lives in the star map's own frame (child of the sky), so it stays put as you fly through it
