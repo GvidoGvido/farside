@@ -185,6 +185,9 @@ export class Annotator {
    * of view in degrees; `show` is false in 3D space or deep time, where Parallax's own labels apply.
    */
   private last: { cam: THREE.PerspectiveCamera; skyM: THREE.Matrix4; localM?: THREE.Matrix4 } | null = null;
+  private aimId: string | null = null;
+  /** The place on your horizon the aim is on (it wins over the stars behind it), or null. */
+  aimed: AnnotationTarget | null = null;
   /** Where a target is on screen right now (CSS px), or null when it is behind you or off screen. */
   screenOf(t: AnnotationTarget): { x: number; y: number } | null {
     const L = this.last; if (!L) return null;
@@ -224,6 +227,8 @@ export class Annotator {
     const hit = (x0: number, y0: number, x1: number, y1: number) => placed.some((r) => x0 < r.x1 && x1 > r.x0 && y0 < r.y1 && y1 > r.y0);
     const camPos = cam.getWorldPosition(new THREE.Vector3());
     const shown = new Set<string>();
+    // the place your aim (the reticle, at the centre) is on: its label, its stem or the point itself
+    let aim: { it: Item; d: number } | null = null;
     for (const it of this.items) {
       if ((it.kind === 'star' || it.kind === 'planet') && it.mag > starLimit) continue;
       if (it.kind === 'dso' && it.mag > dsoLimit) continue;
@@ -248,8 +253,19 @@ export class Annotator {
       // fade labels out near the horizon, where they'd sit on the ground
       n.el.style.opacity = lm ? '1' : String(THREE.MathUtils.clamp((d.y + 0.01) * 18, 0.25, 1));
       shown.add(it.id);
+      if (lm) {
+        const cx = W / 2, cy = H / 2;
+        const onLabel = cx > x0 - 10 && cx < x1 + 10 && cy > y0 - 8 && cy < y + 10, dp = Math.hypot(cx - x, cy - y);
+        if ((onLabel || dp < 28) && (!aim || dp < aim.d)) aim = { it, d: dp };
+      }
     }
     for (const [id, n] of this.pool) n.el.style.display = shown.has(id) ? '' : 'none';
+    const aimId = aim?.it.id ?? null;
+    if (aimId !== this.aimId) {
+      if (this.aimId) this.pool.get(this.aimId)?.el.classList.remove('aim');
+      if (aimId) this.pool.get(aimId)?.el.classList.add('aim');
+      this.aimId = aimId; this.aimed = aim?.it.target ?? null;
+    }
   }
 }
 

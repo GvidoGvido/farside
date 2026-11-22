@@ -339,7 +339,7 @@ export class ParallaxSystem extends createSystem({}) {
     const cam = ctx.world.camera as THREE.PerspectiveCamera;
     const visible = !this.phone && this.groundOn && this.unfold < 0.3 && this.epoch.years === 0;
     const camLocal = this.sky.local.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(cam.getWorldQuaternion(new THREE.Quaternion()));
-    this.bd.update({ visible, camLocal, fov: cam.fov, aspect: cam.aspect, date: this.now(), moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), up: this.ascentM, timeScale: this.lapse ? (LAPSE_HOURS * 3600) / LAPSE_SECONDS : 1, seeThrough: this.seeThrough, clouds: this.wxOn });
+    this.bd.update({ blur: this.blurOn && !this.reduceMotion, visible, camLocal, fov: cam.fov, aspect: cam.aspect, date: this.now(), moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), up: this.ascentM, timeScale: this.lapse ? (LAPSE_HOURS * 3600) / LAPSE_SECONDS : 1, seeThrough: this.seeThrough, clouds: this.wxOn });
     // the backdrop replaces the photo ground, the old clouds and the airglow while it is on
     const on = this.bd.quad.visible;
     // the bright sky hides the stars: none by day, the brightest first through twilight
@@ -760,6 +760,7 @@ export class ParallaxSystem extends createSystem({}) {
       }
       if (art && this.longQueued) { this.longQueued = false; this.travelToLock(); }
       else if ((hands.pinchStart || this.clickQueued) && this.lock && this.t - this.lastToggle > 0.4) { this.lastToggle = this.t; this.openInspect(this.lock, d); }
+      else if (this.clickQueued && this.annot.aimed && this.unfold < 0.3 && this.t - this.lastToggle > 0.4) { this.lastToggle = this.t; sfx.tick(); window.dispatchEvent(new CustomEvent('farside:inspect', { detail: this.annot.aimed })); }
     } else {
       // pinch + drag spins the world/model; a quick pinch without moving closes (or opens what you now look at)
       if (hands.pinchStart && !hands.both && !this.drag) { const hnd = hands.sr ? 'right' : 'left'; this.drag = { hand: hnd, last: (hnd === 'right' ? hands.r : hands.l).clone(), moved: 0, t0: this.t }; }
@@ -811,6 +812,8 @@ export class ParallaxSystem extends createSystem({}) {
   }
   private target(view: THREE.Vector3, d: Date) {
     if (this.epoch.on) { if (this.lock) { this.lock = null; this.setTag(null, d); } return; }
+    // aiming at a peak or a town on the horizon: that is what you are pointing at, not the star behind it
+    if (this.annot.aimed && this.unfold < 0.3) { if (this.lock) { this.lock = null; this.setTag(null, d); } return; }
     let best: Candidate | null = null, bestScore = Infinity, curAngle = Infinity;
     for (const c of this.sky.cands) {
       if (!c.visible) continue;

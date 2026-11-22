@@ -257,6 +257,9 @@ body.ar .a-con { font-size: 12px; }
 .a-landmark.lm-peak::before { content: '▲'; color: var(--accent); font-size: 8px; margin-right: 6px; vertical-align: 1px; }
 .a-landmark.lm-place { font-size: 11px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; color: #e1e9f5; }
 .a-landmark.lm-landmark { font-size: 11.5px; color: rgba(242, 244, 247, .88); }
+.a-landmark.aim { background: var(--solid); color: var(--solid-ink) !important; box-shadow: 0 0 0 4px rgba(var(--accent-rgb), .25); z-index: 1; }
+.a-landmark.aim::after { background: var(--solid); height: 12px; }
+.a-landmark.aim.lm-place { color: var(--solid-ink) !important; }
 .a-cloud { font: 450 12px var(--sans); color: var(--ink); padding: 3px 10px; border-radius: 999px; background: rgba(20, 22, 26, .55); text-shadow: none; }
 @media (max-width: 760px) { .a-star { font-size: 11px; } .a-con { font-size: 10px; } .a-dso { font-size: 10px; } }
 

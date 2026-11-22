@@ -143,9 +143,16 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
 
   // the backdrop in the main scene: rgb added, Farside's sky kept by alpha (transmittance)
   const quadMat = new THREE.ShaderMaterial({
-    uniforms: { uMap: { value: out.texture }, uK: { value: 0 } },
+    uniforms: { uMap: { value: out.texture }, uK: { value: 0 }, uBlur: { value: new THREE.Vector2() } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-    fragmentShader: 'uniform sampler2D uMap; uniform float uK; varying vec2 vUv; void main(){ vec4 c = texture2D(uMap, vUv); gl_FragColor = vec4(c.rgb * uK, mix(1.0, c.a, uK));\n#include <colorspace_fragment>\n}',
+    // motion blur as the view turns: the frame smeared along how far the world moved across the screen this frame
+    fragmentShader: `uniform sampler2D uMap; uniform float uK; uniform vec2 uBlur; varying vec2 vUv;
+      void main(){
+        vec4 c = texture2D(uMap, vUv);
+        if (dot(uBlur, uBlur) > 1e-7) { c = vec4(0.0); for (int i = 0; i < 9; i++) c += texture2D(uMap, vUv + uBlur * (float(i) / 8.0 - 0.5)); c /= 9.0; }
+        gl_FragColor = vec4(c.rgb * uK, mix(1.0, c.a, uK));
+        #include <colorspace_fragment>
+      }`,
     transparent: true, depthTest: false, depthWrite: false,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.SrcAlphaFactor,
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
@@ -199,26 +206,27 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   });
 
   // ground and skyline
-  let ground: number | null = null, probeN = 0, eyeUp = 0;
+  let ground: number | null = null, probeN = 0, eyeUp = 0, eyeLift = 0;
+  const eyeXZ = new THREE.Vector2(); // where you stand, if the exact point is inside a building (beside it, in the open)
   const ray = new THREE.Raycaster();
   // a second, unseen camera looking straight down from the eye: tiles load for what is in view, and the street under
   // you is out of view when you look at the horizon. Without it the first coarse tile can be taken for the ground,
   // which lifts the eye, which keeps the street out of view for good (seen in Riga: stuck 95 m up).
   const downCam = new THREE.PerspectiveCamera(120, 1, 1, 1e5); downCam.up.set(0, 0, -1);
   const skyline = new Float32Array(BINS).fill(-1); let scanBin = 0; // Google's part of the skyline
-  const eye = () => new THREE.Vector3(0, (ground ?? 0) + eyeUp, 0);
+  const eye = () => new THREE.Vector3(eyeXZ.x, (ground ?? 0) + eyeUp + eyeLift, eyeXZ.y);
   // the street, not the roof or spire you might be standing next to (and on a summit, the summit)
   function probeGround() {
     if (!tiles || probeN++ % 20) return;
     // 24 probes on rings out to 150 m, cast from above the highest mountains (a probe starting inside a summit
     // found the mountain's underside)
-    const pts: { x: number; z: number; y: number }[] = [];
+    const pts: { x: number; z: number; y: number; top: number }[] = [];
     for (let i = 0; i < 25; i++) {
       const r = i === 0 ? 0 : [40, 90, 150][(i - 1) % 3], a = (i / 24) * Math.PI * 2 * 2.618;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       ray.set(new THREE.Vector3(x, 9500, z), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
       const hs = ray.intersectObject(tiles.group, true);
-      if (hs.length) pts.push({ x, z, y: hs[hs.length - 1].point.y });
+      if (hs.length) pts.push({ x, z, y: hs[hs.length - 1].point.y, top: hs[0].point.y });
     }
     if (pts.length < 5) return;
     let low: number;
@@ -234,8 +242,27 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       const hs2 = pts.map((p) => p.y).sort((x, y) => x - y);
       low = hs2[Math.floor(hs2.length * 0.15)]; // a low percentile: streets, not a hole or the river
     }
+    // never below the real surface right around you: on a pinnacle (Corcovado) the smoothed terrain stays high toward
+    // the cliffs, the datum came out hundreds of metres low and the eye sat inside the mountain
+    const inner = pts.filter((p) => Math.hypot(p.x, p.z) <= 45).map((p) => p.top);
+    if (inner.length >= 3) low = Math.max(low, Math.min(...inner) - 2);
     // detail refines over time: always take the latest
     ground = ground === null ? low : ground + (low - ground) * 0.5;
+    // The exact point is inside or under something (the Opera House, a museum's petals, a statue's plinth): stand
+    // beside it, at the nearest open ground (nothing over the surface there), the way a person would. Only if there is
+    // none, the eye goes on top of what is there instead of looking out from inside the model.
+    const open = (p: { top: number; y: number }) => p.top - p.y < 2.5 && p.top < ground! + 5;
+    const here = pts.find((p) => p.x === eyeXZ.x && p.z === eyeXZ.y);
+    if (!here || !open(here)) {
+      // the nearest open spot, preferring one without a tower right beside it (a facade filling the view)
+      const tallBeside = (c: { x: number; z: number }) => pts.some((p) => Math.hypot(p.x - c.x, p.z - c.z) < 55 && p.top > ground! + 25);
+      const c = pts.filter(open).sort((a, b) => (Math.hypot(a.x, a.z) + (tallBeside(a) ? 400 : 0)) - (Math.hypot(b.x, b.z) + (tallBeside(b) ? 400 : 0)))[0];
+      if (c) eyeXZ.set(c.x, c.z);
+    }
+    ray.set(new THREE.Vector3(eyeXZ.x, 9500, eyeXZ.y), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
+    const top = ray.intersectObject(tiles.group, true)[0]?.point.y;
+    const eyeY = ground + eyeUp;
+    eyeLift = top !== undefined && top > eyeY - 1 ? top + 3 - eyeY : 0;
   }
   function scanSkyline() {
     if (!tiles || ground === null) return;
@@ -275,19 +302,24 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const frustum = new THREE.Frustum(), fm = new THREE.Matrix4(), fv = new THREE.Vector3();
   function checkFill() {
     if (!tiles || !osm || source !== 'hybrid' || ground === null || fill.state !== 'unknown') return;
-    if (performance.now() - fill.t < 1500) return;
+    // after arriving and once the close-up detail is mostly in: coarse tiles flatten low houses (Nazaré, Reykjavík
+    // came out as 'no 3D' when checked on arrival)
+    if (!shownHere || performance.now() - shownAt < 5000 || performance.now() - fill.t < 1500) return;
     // only buildings in view, once everything in view has loaded: tiles behind you are still coarse (flat) even where
     // Google has a full 3D model, and sampling them called a German town uncovered
     const st = (tiles as unknown as { stats: Record<string, number> }).stats;
     const pend = (st.queued ?? 0) + (st.downloading ?? 0) + (st.parsing ?? 0), done = st.loaded ?? 0;
-    if (done < 50 || pend > done * 0.03) { fill.why = `loading ${pend}/${done}`; return; }
+    if (done < 50 || pend > done * 0.1) { fill.why = `loading ${pend}/${done}`; return; }
     frustum.setFromProjectionMatrix(fm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const near0 = osm.buildings.map((b) => {
       let cx = 0, cz = 0; for (const p of b.pts) { cx += p.x; cz += p.z; } cx /= b.pts.length; cz /= b.pts.length;
       const g = osm!.heightAt(cx, cz); return { cx, cz, g: g ?? 0, h: g === null ? 0 : b.top - g, d: Math.hypot(cx, cz) };
     });
-    const ring = near0.filter((b) => b.d > 40 && b.d < 450 && b.h >= 4);
-    const near = ring.filter((b) => frustum.containsPoint(fv.set(b.cx, b.g + nearOffset + b.h / 2, b.cz))).sort((a, b) => a.d - b.d).slice(0, 40);
+    // the nearest buildings in view (finest detail there); out to 450 m in a sparse village
+    const inView = (b: { cx: number; cz: number; g: number; h: number }) => frustum.containsPoint(fv.set(b.cx, b.g + nearOffset + b.h / 2, b.cz));
+    let ring = near0.filter((b) => b.d > 30 && b.d < 300 && b.h >= 4), near = ring.filter(inView);
+    if (near.length < 8) { ring = near0.filter((b) => b.d > 30 && b.d < 450 && b.h >= 4); near = ring.filter(inView); }
+    near = near.sort((a, b) => a.d - b.d).slice(0, 40);
     fill.t = performance.now();
     if (near.length < 8) { fill.why = `in view ${near.length} of ${ring.length} near of ${osm.buildings.length}; e.g. ${JSON.stringify(near0.slice(0, 2).map((b) => [Math.round(b.cx), Math.round(b.cz), Math.round(b.h), Math.round(b.d)]))}`; return; } // not enough buildings in view yet (or open country)
     let up = 0, n = 0;
@@ -324,7 +356,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     dropGoogle(); useOsm();
   }
 
-  let placedAt = 0, weatherIn = false, wantShown = true;
+  let placedAt = 0, weatherIn = false, wantShown = true, wholeHere = false, shownHere = false, shownAt = 0;
   function groundProgress(): number {
       if (source === 'osm' && osm) return osm.progress;
       if (source === 'none' || failed) return 1;
@@ -338,7 +370,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     }
 
   function place(lat: number, lon: number) {
-    placedAt = performance.now(); weatherIn = false;
+    placedAt = performance.now(); weatherIn = false; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0);
     const ecef = new Geodetic(radians(lon), radians(lat), 0).toECEF();
     const e = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
     Ellipsoid.WGS84.getEastNorthUpVectors(ecef, e, n, u);
@@ -386,6 +418,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const wind = new THREE.Vector2(); let wantCov = 0.3; const shapeWind = new THREE.Vector3();
   const sunE = new THREE.Vector3(), moonE = new THREE.Vector3(), rot = new THREE.Matrix4(), tmp = new THREE.Vector3();
   let exposure = 10, first = true, k = 0;
+  const prevQ = new THREE.Quaternion(), qInv = new THREE.Quaternion(), blurV = new THREE.Vector3();
   const size = new THREE.Vector2();
 
   return {
@@ -396,7 +429,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     get source() { return source; },
     nearRadius: NEAR_M,
     /** Terrain heights (above sea level, horizon frame) and your eye on the same scale, once all of it is in. */
-    get terrain() { return osm?.terrainDone && osm.ground !== null ? { heightAt: osm.heightAt, eyeY: osm.ground + eyeUp, key: `${at.lat},${at.lon}` } : null; },
+    get terrain() { return osm?.terrainDone && osm.ground !== null ? { heightAt: osm.heightAt, eyeY: osm.ground + eyeUp + eyeLift, key: `${at.lat},${at.lon}` } : null; },
     get ground() { return ground; },
     place,
     /** True when a direction in the horizon frame is behind buildings, trees or hills. */
@@ -423,11 +456,20 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       clouds.shapeVelocity.set(0, 0, 0); shapeWind.set(Math.sin(a), 0.15, Math.cos(a)).multiplyScalar((w.windKmh / 3.6) * 3e-4 * 0.6);
     },
     /** Renders the backdrop for this frame (call before the main render). */
-    update(o: { visible: boolean; camLocal: THREE.Quaternion; fov: number; aspect: number; date: Date; moonLit: number; glow: number; up: number; timeScale: number; seeThrough: boolean; clouds: boolean }) {
+    update(o: { blur?: boolean; visible: boolean; camLocal: THREE.Quaternion; fov: number; aspect: number; date: Date; moonLit: number; glow: number; up: number; timeScale: number; seeThrough: boolean; clouds: boolean }) {
       // nothing of the world is shown until it is whole: before the street is found the eye sits at sea level, inside
       // the terrain, and the first coarse tiles are shards (the start screen showed all of it, flashing)
-      wantShown = o.visible; const whole = ground !== null && groundProgress() >= 0.97;
-      k += ((o.visible && whole ? 1 : 0) - k) * (whole ? 0.04 : 0.2);
+      // Shown once whole, and from then on stays shown at this place: turning the view only refines it (fading it out
+      // whenever new tiles loaded made the map vanish as you looked around). Whole: everything in view loaded, or
+      // nearly everything after a while (a big city's tiles never stop streaming in).
+      wantShown = o.visible;
+      if (!shownHere && ground !== null) { const gp = groundProgress(); if (gp >= 0.97 || (gp >= 0.85 && performance.now() - placedAt > 12000)) wholeHere = true; }
+      k += ((o.visible && wholeHere ? 1 : 0) - k) * (wholeHere ? 0.04 : 0.2);
+      if (wholeHere && k > 0.97 && !shownHere) {
+        shownHere = true; shownAt = performance.now();
+        // arrived: the close-up detail streams in (coarser first, so arriving stays quick)
+        if (tiles && !opts.phone) (tiles as unknown as { errorTarget: number }).errorTarget = 6;
+      }
       quad.visible = k > 0.003;
       // still hidden while it loads: keep loading (tiles, the ground probe) but don't show it; off on purpose: stop here
       if (!quad.visible) { credit.hidden = true; if (!o.visible) return; }
@@ -477,7 +519,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         const g0 = osm.ground;
         if (osm.ready && ground !== null && g0 !== null) {
           nearOffset = ground - g0;
-          const ey = ground + eyeUp - nearOffset;
+          const ey = ground + eyeUp + eyeLift - nearOffset;
           if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer) { oSky.set(osm.skyline(ey)); skyEye = ey; skyVer = osm.version; }
         }
       }
@@ -527,13 +569,22 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       renderer.toneMappingExposure = prev.exp; renderer.toneMapping = prev.tm; renderer.autoClear = prev.auto; renderer.xr.enabled = prev.xr; renderer.shadowMap.autoUpdate = prev.sm;
       renderer.setRenderTarget(prev.target); renderer.setClearColor(prevClear, prevAlpha);
       quadMat.uniforms.uK.value = k;
+      // how far the world slid across the screen since the last frame (half a frame's shutter), as a blur vector
+      {
+        const v = blurV.set(0, 0, -1).applyQuaternion(prevQ).applyQuaternion(qInv.copy(o.camLocal).invert());
+        const t = Math.tan((o.fov * DEG) / 2), want = new THREE.Vector2(v.z < 0 ? (v.x / -v.z) / (t * o.aspect) * 0.5 : 0, v.z < 0 ? (v.y / -v.z) / t * 0.5 : 0).multiplyScalar(0.6);
+        if (!o.blur || want.length() < 0.0015) want.set(0, 0); else if (want.length() > 0.06) want.setLength(0.06);
+        (quadMat.uniforms.uBlur.value as THREE.Vector2).lerp(want, 0.5);
+        prevQ.copy(o.camLocal);
+      }
     },
     hideCredit() { credit.hidden = true; },
     get tiles() { return tiles; }, cityMat,
     /** 0..1: how complete the view of your surroundings is (tiles in view loaded, the street found). */
     get progress() {
-      const sky = (atmoReady ? 1 : 0.5) * (weatherIn || performance.now() - placedAt > 8000 ? 1 : 0.9) * (k > 0.97 || !wantShown ? 1 : 0.98);
-      return Math.min(sky, this.groundProgress);
+      const sky = (atmoReady ? 1 : 0.5) * (weatherIn || performance.now() - placedAt > 8000 ? 1 : 0.9);
+      if (shownHere || (!wantShown && wholeHere)) return sky; // the world is up: what still streams in only sharpens it
+      return Math.min(sky, 0.98, groundProgress());
     },
     /** Where the world was last placed (travel waits for the new place, not the old one, to finish). */
     get placedFor() { return { lat: at.lat, lon: at.lon, t: placedAt }; },
