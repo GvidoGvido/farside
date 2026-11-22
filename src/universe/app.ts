@@ -33,6 +33,7 @@ import { buildTrails, LAPSE_HOURS, LAPSE_SECONDS } from './timelapse.js';
 import { narrator, helpCard, recordedScript, LINES, EXO_COUNT, EXO_DIST, exoDistId, facilityWords, exoClips, exoPieces } from './guide.js';
 import { STAR as STAR_FACTS } from './facts.js';
 import { giantWorld, warp, travel, distanceShells, type Giant } from './epic.js';
+import { installMotionBlur } from './motion-blur.js';
 import { voyage, EGGS, type Voyage } from './voyage.js';
 import { deepTime, poleDir } from './deeptime.js';
 import { firebaseConfig } from '../firebase-config.js';
@@ -153,6 +154,8 @@ export class ParallaxSystem extends createSystem({}) {
     world.renderer.shadowMap.enabled = !isPhone(); world.renderer.shadowMap.type = THREE.PCFSoftShadowMap; // only the spacecraft models cast shadows
     this.sky = buildSky(data, tex, px);
     world.scene.add(this.sky.sky, this.sky.local, this.hud, this.dock, this.epoch.hud);
+    // the whole view smears as it turns (planets, Sun, stars and ground together); the backdrop's own blur stays off
+    installMotionBlur(ctx.world.renderer, () => this.blurOn && !this.reduceMotion && !this.phone && !ctx.world.session);
     this.annot = new Annotator(data, this.sky);
     this.annot.occludes = (w) => { if (!this.land.group.visible) return false; const d = this.annotTmp.copy(w).transformDirection(this.annotInv); return this.bd?.ready && this.bd.ground !== null ? this.bd.occludes(d) : this.land.occludes(d); };
     this.annot.onPick = (t: AnnotationTarget) => this.pick(t);
@@ -339,7 +342,7 @@ export class ParallaxSystem extends createSystem({}) {
     const cam = ctx.world.camera as THREE.PerspectiveCamera;
     const visible = !this.phone && this.groundOn && this.unfold < 0.3 && this.epoch.years === 0;
     const camLocal = this.sky.local.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(cam.getWorldQuaternion(new THREE.Quaternion()));
-    this.bd.update({ blur: this.blurOn && !this.reduceMotion, visible, camLocal, fov: cam.fov, aspect: cam.aspect, date: this.now(), moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), up: this.ascentM, timeScale: this.lapse ? (LAPSE_HOURS * 3600) / LAPSE_SECONDS : 1, seeThrough: this.seeThrough, clouds: this.wxOn });
+    this.bd.update({ blur: false, visible, camLocal, fov: cam.fov, aspect: cam.aspect, date: this.now(), moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), up: this.ascentM, timeScale: this.lapse ? (LAPSE_HOURS * 3600) / LAPSE_SECONDS : 1, seeThrough: this.seeThrough, clouds: this.wxOn });
     // the backdrop replaces the photo ground, the old clouds and the airglow while it is on
     const on = this.bd.quad.visible;
     // the bright sky hides the stars: none by day, the brightest first through twilight
@@ -502,16 +505,36 @@ export class ParallaxSystem extends createSystem({}) {
     (u.tex as THREE.Texture).needsUpdate = true;
   }
 
+  /** On a screen the guide speaks through the page (a pill above the ask bar, toasts under the mode switch), not in
+   *  the middle of the view; in a headset it stays in 3D. */
+  private domNote(id: 'guide-note' | 'toast-note', text: string, sub = '') {
+    let el = document.getElementById(id);
+    if (!el) {
+      el = document.createElement('div'); el.id = id; el.setAttribute('aria-live', 'polite'); el.innerHTML = '<b></b><span></span>';
+      // the tour's pill sits in the bottom column, above the suggestions (it can't overlap them); toasts float at the top
+      const dock = id === 'guide-note' ? document.querySelector('main.dock') : null;
+      if (dock) dock.prepend(el); else document.body.append(el);
+    }
+    el.querySelector('b')!.textContent = text; el.querySelector('span')!.textContent = sub;
+    el.classList.toggle('on', !!text);
+    return el;
+  }
   private say(text: string, sub = '') {
     if (this.promptText === text + sub) return;
     this.promptText = text + sub;
     if (this.prompt) { this.hud.remove(this.prompt); this.prompt.material.map?.dispose(); }
+    if (!ctx.world.session) { this.prompt = null; this.domNote('guide-note', text, sub); return; }
     if (!text) { this.prompt = null; return; }
     this.prompt = label([serif(text, 36, COL.white, true), ...(sub ? [mono(sub, 13, COL.dim, 2)] : [])], 0.11, { align: 'center', glow: false, backdrop: true });
     this.prompt.renderOrder = 95; this.hud.add(this.prompt);
   }
+  private toastTimer = 0;
   private flash(text: string, ms = 2600) {
-    if (this.toast) this.hud.remove(this.toast.s);
+    if (this.toast) { this.hud.remove(this.toast.s); this.toast = null; }
+    if (!ctx.world.session) {
+      const el = this.domNote('toast-note', text); clearTimeout(this.toastTimer);
+      this.toastTimer = window.setTimeout(() => el.classList.remove('on'), ms); return;
+    }
     const s = label([mono(text, 14, COL.amber, 2.5)], this.phone ? 0.052 : 0.034, { align: 'center', backdrop: true });
     s.renderOrder = 95; this.hud.add(s); this.toast = { s, until: this.t + ms / 1000 };
   }

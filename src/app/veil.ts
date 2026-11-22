@@ -5,7 +5,7 @@ const bd = () => (window as unknown as { __bd?: Bd }).__bd;
 
 /** `at`: the place being built; the old place's finished view doesn't count. */
 export function arrive(title: string, sub: string, opts: { maxMs?: number; minMs?: number; at?: { lat: number; lon: number } } = {}): Promise<void> {
-  const maxMs = opts.maxMs ?? 45000, minMs = opts.minMs ?? 0;
+  const maxMs = opts.maxMs ?? 30000, minMs = opts.minMs ?? 0;
   document.getElementById('building')?.remove();
   const veil = document.createElement('div'); veil.id = 'building';
   // a slowly turning wireframe globe; an orbit fills around it as the place is built, a satellite riding its edge

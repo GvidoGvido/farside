@@ -213,6 +213,21 @@ body:has(#cards > *) .chips { display: none; }
 @media (max-width: 899px) { #cards { left: 12px; right: 12px; width: auto; top: auto; bottom: calc(84px + var(--safe-b)); max-height: 50vh; } }
 @media (min-width: 900px) { body.obj-open .dock { left: calc(50% + 212px); width: min(540px, calc(100% - 456px)); } }
 
+/* the guide's words on a screen: a pill above the ask bar (the first-run tour), toasts under the mode switch */
+#guide-note, #toast-note { position: fixed; left: 50%; z-index: 4; transform: translate(-50%, 6px); display: flex; flex-direction: column; align-items: center; gap: 2px; max-width: min(520px, calc(100vw - 32px));
+  padding: 9px 18px 10px; border-radius: 18px; background: var(--glass); border: 1px solid var(--hair); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  text-align: center; opacity: 0; pointer-events: none; transition: opacity .35s, transform .35s; }
+#guide-note.on, #toast-note.on { opacity: 1; transform: translate(-50%, 0); }
+#guide-note b, #toast-note b { font-size: 14px; font-weight: 500; }
+#guide-note span { font-size: 12.5px; color: var(--dim); }
+#guide-note span:empty, #toast-note span:empty { display: none; }
+main.dock #guide-note { position: static; transform: translateY(6px); align-self: center; }
+main.dock #guide-note.on { transform: none; }
+main.dock #guide-note:not(.on) { display: none; }
+body:not(.preview) #guide-note, body:not(.preview) #toast-note { display: none; }
+body.obj-open #guide-note, body:has(#cards > *) #guide-note { display: none !important; }
+#toast-note { top: calc(70px + var(--safe-t)); }
+
 /* the guide acting on the sky: names in answers are links */
 button.ref { all: unset; cursor: pointer; color: var(--accent); border-bottom: 1px solid rgba(var(--accent-rgb), .4); transition: border-color .15s; }
 button.ref:hover, button.ref:focus-visible { border-color: var(--accent); }

@@ -206,7 +206,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   });
 
   // ground and skyline
-  let ground: number | null = null, probeN = 0, eyeUp = 0, eyeLift = 0;
+  let ground: number | null = null, probeN = 0, eyeUp = 0, eyeLift = 0, datum: number | null = null, datumN = 0;
   const eyeXZ = new THREE.Vector2(); // where you stand, if the exact point is inside a building (beside it, in the open)
   const ray = new THREE.Raycaster();
   // a second, unseen camera looking straight down from the eye: tiles load for what is in view, and the street under
@@ -242,6 +242,19 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       const hs2 = pts.map((p) => p.y).sort((x, y) => x - y);
       low = hs2[Math.floor(hs2.length * 0.15)]; // a low percentile: streets, not a hole or the river
     }
+    // the datum (Google's heights minus sea level, ~the geoid) varies slowly: measured 1.5 and 3 km out, where the
+    // smoothed terrain is accurate, not where you stand (on a spike like Corcovado it was off by a hundred metres and
+    // more, and every label's angle with it)
+    if (terr && datumN++ % 10 === 0) {
+      const d: number[] = [];
+      for (let i = 0; i < 16; i++) {
+        const r = i % 2 ? 3000 : 1500, a = (i / 16) * Math.PI * 2 + 0.2, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        ray.set(new THREE.Vector3(x, 9500, z), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
+        const h = ray.intersectObject(tiles.group, true)[0], tg = terr.heightAt(x, z);
+        if (h && tg != null) d.push(h.point.y - Math.max(tg, 0));
+      }
+      if (d.length >= 6) { d.sort((x, y) => x - y); datum = d[Math.floor(d.length * 0.25)]; }
+    }
     // never below the real surface right around you: on a pinnacle (Corcovado) the smoothed terrain stays high toward
     // the cliffs, the datum came out hundreds of metres low and the eye sat inside the mountain
     const inner = pts.filter((p) => Math.hypot(p.x, p.z) <= 45).map((p) => p.top);
@@ -252,11 +265,44 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     // beside it, at the nearest open ground (nothing over the surface there), the way a person would. Only if there is
     // none, the eye goes on top of what is there instead of looking out from inside the model.
     const open = (p: { top: number; y: number }) => p.top - p.y < 2.5 && p.top < ground! + 5;
-    const here = pts.find((p) => p.x === eyeXZ.x && p.z === eyeXZ.y);
-    if (!here || !open(here)) {
+    let here = pts.find((p) => p.x === eyeXZ.x && p.z === eyeXZ.y);
+    if (!here && (eyeXZ.x || eyeXZ.y)) { // a spot further out, chosen earlier: still open?
+      ray.set(new THREE.Vector3(eyeXZ.x, 9500, eyeXZ.y), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
+      const hs = ray.intersectObject(tiles.group, true);
+      if (hs.length) here = { x: eyeXZ.x, z: eyeXZ.y, y: hs[hs.length - 1].point.y, top: hs[0].point.y };
+    }
+    if (!here || !open(here) || probeN % 400 === 1) { // chosen again now and then: a tower that loaded later is seen then
       // the nearest open spot, preferring one without a tower right beside it (a facade filling the view)
-      const tallBeside = (c: { x: number; z: number }) => pts.some((p) => Math.hypot(p.x - c.x, p.z - c.z) < 55 && p.top > ground! + 25);
-      const c = pts.filter(open).sort((a, b) => (Math.hypot(a.x, a.z) + (tallBeside(a) ? 400 : 0)) - (Math.hypot(b.x, b.z) + (tallBeside(b) ? 400 : 0)))[0];
+      let all = pts;
+      // a tower within 80 m of a spot (looked for with its own rays: the sample points are too sparse to find one)
+      const tallMemo = new Map<string, boolean>();
+      const tallBeside = (c: { x: number; z: number }) => {
+        const key = `${c.x},${c.z}`; if (tallMemo.has(key)) return tallMemo.get(key)!;
+        let tall = false;
+        for (let i = 0; i < 12 && !tall; i++) {
+          const r = i % 2 ? 80 : 45, a = (i / 12) * Math.PI * 2;
+          ray.set(new THREE.Vector3(c.x + Math.cos(a) * r, 9500, c.z + Math.sin(a) * r), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
+          const h = ray.intersectObject(tiles!.group, true)[0]; if (h && h.point.y > ground! + 25) tall = true;
+        }
+        tallMemo.set(key, tall); return tall;
+      };
+      // the nearest open spot without a tower beside it (checked nearest first, only until one is found)
+      const pick = () => {
+        const open1 = all.filter(open).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z));
+        return open1.find((p) => !tallBeside(p)) ?? open1[0];
+      };
+      let c = pick();
+      // every open spot nearby is beside a tower (Marina Bay Sands): look further out, to 300 m, for open ground
+      if (!c || tallBeside(c)) {
+        const far: typeof pts = [];
+        for (let i = 0; i < 24; i++) {
+          const r = i % 2 ? 300 : 220, a = (i / 24) * Math.PI * 2, x = Math.cos(a) * r, z = Math.sin(a) * r;
+          ray.set(new THREE.Vector3(x, 9500, z), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
+          const hs = ray.intersectObject(tiles.group, true);
+          if (hs.length) far.push({ x, z, y: hs[hs.length - 1].point.y, top: hs[0].point.y });
+        }
+        all = [...pts, ...far]; c = pick();
+      }
       if (c) eyeXZ.set(c.x, c.z);
     }
     ray.set(new THREE.Vector3(eyeXZ.x, 9500, eyeXZ.y), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
@@ -370,7 +416,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     }
 
   function place(lat: number, lon: number) {
-    placedAt = performance.now(); weatherIn = false; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0);
+    placedAt = performance.now(); weatherIn = false; datum = null; datumN = 0; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0);
     const ecef = new Geodetic(radians(lon), radians(lat), 0).toECEF();
     const e = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
     Ellipsoid.WGS84.getEastNorthUpVectors(ecef, e, n, u);
@@ -388,7 +434,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       osm = osmWorld(lat, lon, { nearOnly: NEAR_M, onMesh: bindMap });
       osm.group.visible = false; // never drawn in the hybrid: its terrain is only measured
     }
-    const t = new TilesRenderer();
+    const t = new TilesRenderer(); let retries = 0, retryT = 0;
     t.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: opts.mapsKey, autoRefreshToken: true }));
     t.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
     // no TilesFadePlugin: it keeps the coarse parent tiles in the scene while children fade in, and the normal and
@@ -398,6 +444,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     // (measured in a German town: a target of 5 needed ~1,800 tiles and 90 s to finish, and looked worse while it
     // got there; 10 finishes in ~20 s with ~850 tiles, and from street height the photos look the same)
     t.errorTarget = opts.phone ? 14 : 10;
+    // arriving: only the tiles in view (not their off-screen siblings too, which roughly doubled what a city needed
+    // before you could enter); switched back on once you're in, so turning never shows a gap
+    (t as unknown as { loadSiblings: boolean }).loadSiblings = false;
     t.errorFalloff = opts.phone ? 26 : 20; t.errorFalloffDensity = 3e-4;
     t.loadSiblings = false;
     // the default budget (~0.4 GB) fills before the street around you reaches full detail, and a full cache stops
@@ -409,7 +458,12 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     t.group.matrixAutoUpdate = false; t.group.matrix.copy(ecefToWorld); t.group.updateMatrixWorld(true);
     t.addEventListener('load-model', (ev: { scene: THREE.Object3D }) => { ev.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.geometry.attributes.normal) m.geometry.computeVertexNormals(); }); bindMap(ev.scene); });
     t.addEventListener('load-root-tileset', () => { ready = true; clearTimeout(googleTimer); });
-    t.addEventListener('load-error', () => { if (tiles === t && !t.root) fallBack('refused'); });
+    t.addEventListener('load-error', () => {
+      if (tiles !== t) return;
+      if (!t.root) { fallBack('refused'); return; }
+      // a tile that failed to download (a dropped connection) would stay a black hole: try the failed ones again
+      if (retries < 30) { clearTimeout(retryT); retryT = window.setTimeout(() => { if (tiles === t) { retries++; (t as unknown as { resetFailedTiles(): void }).resetFailedTiles(); } }, 2000); }
+    });
     googleTimer = window.setTimeout(() => { if (tiles === t && !ready) fallBack('no answer'); }, GOOGLE_WAIT_MS);
     t.setCamera(downCam); t.setResolution(downCam, 384, 384);
     scene.add(t.group); tiles = t;
@@ -429,7 +483,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     get source() { return source; },
     nearRadius: NEAR_M,
     /** Terrain heights (above sea level, horizon frame) and your eye on the same scale, once all of it is in. */
-    get terrain() { return osm?.terrainDone && osm.ground !== null ? { heightAt: osm.heightAt, eyeY: osm.ground + eyeUp + eyeLift, key: `${at.lat},${at.lon}` } : null; },
+    get terrain() { return osm?.terrainDone && osm.ground !== null ? { heightAt: osm.heightAt, eyeY: datum !== null && ground !== null ? ground + eyeUp + eyeLift - datum : osm.ground + eyeUp + eyeLift, get key() { return `${at.lat},${at.lon},${Math.round(this.eyeY / 10)}`; } } : null; },
     get ground() { return ground; },
     place,
     /** True when a direction in the horizon frame is behind buildings, trees or hills. */
@@ -463,11 +517,16 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       // whenever new tiles loaded made the map vanish as you looked around). Whole: everything in view loaded, or
       // nearly everything after a while (a big city's tiles never stop streaming in).
       wantShown = o.visible;
-      if (!shownHere && ground !== null) { const gp = groundProgress(); if (gp >= 0.97 || (gp >= 0.85 && performance.now() - placedAt > 12000)) wholeHere = true; }
+      // a dense city still far from loaded after 10 s (Tokyo: ~900 tiles for one view): arrive on a coarser first view,
+      // which needs a fraction of that; the full detail streams in once you are in
+      if (!shownHere && tiles && !opts.phone && performance.now() - placedAt > 10000 && groundProgress() < 0.85 && (tiles as unknown as { errorTarget: number }).errorTarget < 18)
+        (tiles as unknown as { errorTarget: number }).errorTarget = 18;
+      if (!shownHere && ground !== null) { const gp = groundProgress(); const el = performance.now() - placedAt; if (gp >= 0.97 || (gp >= 0.85 && el > 12000) || (gp >= 0.7 && el > 20000)) wholeHere = true; }
       k += ((o.visible && wholeHere ? 1 : 0) - k) * (wholeHere ? 0.04 : 0.2);
       if (wholeHere && k > 0.97 && !shownHere) {
         shownHere = true; shownAt = performance.now();
         // arrived: the close-up detail streams in (coarser first, so arriving stays quick)
+        if (tiles) (tiles as unknown as { loadSiblings: boolean }).loadSiblings = true;
         if (tiles && !opts.phone) (tiles as unknown as { errorTarget: number }).errorTarget = 6;
       }
       quad.visible = k > 0.003;
@@ -518,7 +577,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       if (source === 'hybrid' && osm) {
         const g0 = osm.ground;
         if (osm.ready && ground !== null && g0 !== null) {
-          nearOffset = ground - g0;
+          nearOffset = datum ?? ground - g0;
           const ey = ground + eyeUp + eyeLift - nearOffset;
           if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer) { oSky.set(osm.skyline(ey)); skyEye = ey; skyVer = osm.version; }
         }
@@ -597,7 +656,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     debug() {
       const L = clouds.cloudLayers;
-      return { fill: `${fill.state} ${fill.why ?? ''}`, groundK: gain.uniforms.get('uGain')!.value * exposure / GROUND_EXPOSURE, skyK: comp.uniforms.get('uSkyK')!.value, night: comp.uniforms.get('uNight')!.value, source, at, nearOffset, hiddenNear: tiles ? tiles.group.children.filter((c) => !c.visible).length : 0, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
+      return { eyeXZ: [Math.round(eyeXZ.x), Math.round(eyeXZ.y)], eyeLift: Math.round(eyeLift), fill: `${fill.state} ${fill.why ?? ''}`, groundK: gain.uniforms.get('uGain')!.value * exposure / GROUND_EXPOSURE, skyK: comp.uniforms.get('uSkyK')!.value, night: comp.uniforms.get('uNight')!.value, source, at, nearOffset, hiddenNear: tiles ? tiles.group.children.filter((c) => !c.visible).length : 0, coverage: clouds.coverage, wantCov, layers: [0, 1, 2, 3].map((i) => ({ alt: L[i].altitude, h: L[i].height })), exposure, ground, tiles: tiles?.group.children.length ?? 0,
         stats: tiles ? { ...(tiles as unknown as { stats: Record<string, number> }).stats } : null, visible: (tiles as unknown as { visibleTiles?: Set<unknown> })?.visibleTiles?.size };
     },
   };
