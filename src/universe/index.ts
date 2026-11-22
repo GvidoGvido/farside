@@ -155,7 +155,7 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   // Travel: straight in, with the destinations open (on a phone, on screen rather than over the camera)
   const tIntro = $('travel-intro') as HTMLButtonElement; tIntro.disabled = false;
   tIntro.onclick = async () => { await open(false); setTimeout(() => document.getElementById('travel-btn')?.click(), 300); };
-  ($('preview') as HTMLButtonElement).style.display = phone ? '' : 'none';
+  ($('preview') as HTMLButtonElement).hidden = !phone;
   enter.onclick = () => open(phone);
   // phone: how strongly the sky is laid over the camera image (remembered)
   const ov = $('overlay') as HTMLInputElement, canvasEl = world.renderer.domElement;

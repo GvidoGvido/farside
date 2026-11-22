@@ -344,7 +344,8 @@ export class ParallaxSystem extends createSystem({}) {
     const on = this.bd.quad.visible;
     // the bright sky hides the stars: none by day, the brightest first through twilight
     { const a = this.sunAltNow; this.sky.setDayLimit(on ? (a >= -1 ? -2 : a > -6 ? -2 + (-1 - a) * 0.8 : a > -12 ? 2 + (-6 - a) * 0.45 : 9) : 9); }
-    this.land.show(!on);
+    // the old photo countryside only when there is no 3D world to be had (not as a stand-in while it loads)
+    this.land.show(!on && (!this.bd || this.bd.failed || this.bd.source === 'none'));
     if (on) { this.wx.mesh.visible = false; this.glowFx.mesh.visible = false; } else this.glowFx.mesh.visible = true;
   }
   /** The Sun and Moon in the horizon frame (turned by the alignment yaw), and the Moon's lit fraction. */

@@ -312,6 +312,18 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   }
 
   let placedAt = 0, weatherIn = false, wantShown = true;
+  function groundProgress(): number {
+      if (source === 'osm' && osm) return osm.progress;
+      if (source === 'none' || failed) return 1;
+      if (!tiles || !ready) return 0.05;
+      const nearP = source === 'hybrid' && osm ? osm.progress : 1;
+      const st = (tiles as unknown as { stats: Record<string, number> }).stats;
+      const pending = (st.queued ?? 0) + (st.downloading ?? 0) + (st.parsing ?? 0);
+      const done = st.loaded ?? 0;
+      const k = done / Math.max(1, done + pending);
+      return Math.min(ground === null ? 0.6 : 1, nearP, 0.1 + 0.9 * (pending === 0 && done > 50 ? 1 : k));
+    }
+
   function place(lat: number, lon: number) {
     placedAt = performance.now(); weatherIn = false;
     const ecef = new Geodetic(radians(lon), radians(lat), 0).toECEF();
@@ -399,9 +411,13 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     /** Renders the backdrop for this frame (call before the main render). */
     update(o: { visible: boolean; camLocal: THREE.Quaternion; fov: number; aspect: number; date: Date; moonLit: number; glow: number; up: number; timeScale: number; seeThrough: boolean; clouds: boolean }) {
-      wantShown = o.visible; k += ((o.visible ? 1 : 0) - k) * 0.05;
+      // nothing of the world is shown until it is whole: before the street is found the eye sits at sea level, inside
+      // the terrain, and the first coarse tiles are shards (the start screen showed all of it, flashing)
+      wantShown = o.visible; const whole = ground !== null && groundProgress() >= 0.97;
+      k += ((o.visible && whole ? 1 : 0) - k) * (whole ? 0.04 : 0.2);
       quad.visible = k > 0.003;
-      if (!quad.visible) { credit.hidden = true; return; }
+      // still hidden while it loads: keep loading (tiles, the ground probe) but don't show it; off on purpose: stop here
+      if (!quad.visible) { credit.hidden = true; if (!o.visible) return; }
       renderer.getDrawingBufferSize(size);
       if (out.width !== size.x || out.height !== size.y) { composer.setSize(size.x / renderer.getPixelRatio(), size.y / renderer.getPixelRatio(), false); out.setSize(size.x, size.y); }
       const cu = comp.uniforms;
@@ -500,17 +516,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     /** Where the world was last placed (travel waits for the new place, not the old one, to finish). */
     get placedFor() { return { lat: at.lat, lon: at.lon, t: placedAt }; },
-    get groundProgress() {
-      if (source === 'osm' && osm) return osm.progress;
-      if (source === 'none' || failed) return 1;
-      if (!tiles || !ready) return 0.05;
-      const nearP = source === 'hybrid' && osm ? osm.progress : 1;
-      const st = (tiles as unknown as { stats: Record<string, number> }).stats;
-      const pending = (st.queued ?? 0) + (st.downloading ?? 0) + (st.parsing ?? 0);
-      const done = st.loaded ?? 0;
-      const k = done / Math.max(1, done + pending);
-      return Math.min(ground === null ? 0.6 : 1, nearP, 0.1 + 0.9 * (pending === 0 && done > 50 ? 1 : k));
-    },
+    get groundProgress() { return groundProgress(); },
     /** Diagnostics: every surface a straight-down ray at (x, z) meets, with what it hit. */
     probe(x = 0, z = 0) {
       if (!tiles) return [];
