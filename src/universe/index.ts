@@ -1,3 +1,4 @@
+import { arrive } from '../app/veil';
 import { World } from '@iwsdk/core';
 import projectOptions from 'virtual:iwsdk-project';
 import * as THREE from 'three';
@@ -122,6 +123,10 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   world.visibilityState.subscribe((v) => { world.scene.background = v === 'non-immersive' ? new THREE.Color(0x030406) : null; });
 
   meta.innerHTML = `observer <b id="obs" title="Change place">${obs.label}</b> <button type="button" class="obs-change" onclick="document.getElementById('obs').click()">not here? change</button><br><b>${data.meta.count.toLocaleString('en-US')}</b> stars · <b>${data.exo.planets.toLocaleString('en-US')}</b> exoplanets · <b>${data.tle.sats.length}</b> satellites · ephemeris ${data.eph.fetched.slice(0, 10)}<br>HYG v4.1 · NASA Exoplanet Archive · JPL Horizons · CelesTrak · CMB map ESA/Planck Collaboration · ground photo Poly Haven (CC0)`;
+  // the position readout on the start screen, like an instrument's
+  const fmtC = (v: number, p: string, n: string) => `${Math.abs(v).toFixed(2)}°${v >= 0 ? p : n}`;
+  const showCoord = () => { const c = document.getElementById('coord'); if (c) c.textContent = `${fmtC(obs.lat, 'N', 'S')} ${fmtC(obs.lon, 'E', 'W')}`; };
+  showCoord(); setInterval(showCoord, 2000);
   const enter = $('enter') as HTMLButtonElement;
   enter.disabled = false;
   ($('preview') as HTMLButtonElement).disabled = false;
@@ -141,27 +146,15 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
     sfx.unlock();
     if (ar && !(await startAR())) return;
     // on screen: wait for your surroundings to be built (tiles in view, the street found) before handing over
-    if (!ar) {
-      const veil = document.createElement('div'); veil.id = 'building';
-      veil.innerHTML = '<div><b>Building your surroundings</b><span>Your place in 3D, the sky and clouds over it</span><i><em></em></i></div>';
-      document.body.append(veil);
-      const bar = veil.querySelector('em') as HTMLElement, t0 = performance.now();
-      await new Promise<void>((res) => {
-        const tick = () => {
-          const bd = (window as unknown as { __bd?: { progress: number } }).__bd, p = bd ? bd.progress : 0.02;
-          bar.style.width = `${Math.round(Math.max(p, Math.min(0.3, (performance.now() - t0) / 20000)) * 100)}%`;
-          if (p >= 0.92 || performance.now() - t0 > 30000) { setTimeout(res, 600); return; }
-          requestAnimationFrame(tick);
-        };
-        tick();
-      });
-      veil.classList.add('done'); setTimeout(() => veil.remove(), 1400);
-    }
+    if (!ar) await arrive('Building your surroundings', `${obs.label.replace(/\s*\(.*\)$/, '')} in 3D, with the sky and clouds over it`);
     document.body.classList.add('preview');
     if (ar) document.body.classList.add('ar');
     if (!shellReady) { shellReady = true; initShell({ obs, phone, startAR, data }); }
   };
-  enter.textContent = phone ? 'Point at the sky' : 'Open the sky';
+  enter.textContent = phone ? 'Explore with camera' : 'Explore here';
+  // Travel: straight in, with the destinations open (on a phone, on screen rather than over the camera)
+  const tIntro = $('travel-intro') as HTMLButtonElement; tIntro.disabled = false;
+  tIntro.onclick = async () => { await open(false); setTimeout(() => document.getElementById('travel-btn')?.click(), 300); };
   ($('preview') as HTMLButtonElement).style.display = phone ? '' : 'none';
   enter.onclick = () => open(phone);
   // phone: how strongly the sky is laid over the camera image (remembered)

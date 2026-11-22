@@ -51,7 +51,7 @@ class Composite extends Effect {
 }
 
 /**
- * world: 'auto' = hybrid (OpenStreetMap within NEAR_M, Google's tiles beyond), with fallbacks: Google unavailable →
+ * world: 'auto' = hybrid (Google's tiles shown, OpenStreetMap's terrain measured underneath), with fallbacks: Google unavailable →
  * OpenStreetMap everywhere; OpenStreetMap unavailable → Google everywhere; both → sky only.
  * 'google' / 'osm' = that one only (still falling back to the other); 'none' = sky only.
  */
@@ -71,9 +71,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   let failed = false, ready = false, loadedK = 0;
   // the free fallback, and which world is showing
   let osm: OsmWorld | null = null, source: 'google' | 'osm' | 'hybrid' | 'none' = 'none';
-  // Google's photogrammetry is made to be seen from the air: from a few metres up, trees and roofs nearby turn to
-  // rubble, while beyond a few hundred metres it is the real skyline. So in the hybrid the street around you is
-  // OpenStreetMap's (clean, exact footprints and heights) and Google's tiles take over beyond this radius.
+  // The hybrid: Google's tiles are what you see, everywhere (photographs, trees and all); OpenStreetMap's terrain
+  // works underneath, unseen: the far mountain skyline, the heights the peak labels are placed by, and the fallback.
+  // (Its plain ground used to replace Google's within this radius, and showed as a flat green patch around you.)
   const NEAR_M = 600;
   let nearOffset = 0; // Google's heights are above the ellipsoid, the terrain's above sea level: the difference here
   const oSky = new Float32Array(BINS).fill(-1); // the free world's part of the skyline (near buildings in the hybrid)
@@ -181,21 +181,35 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const downCam = new THREE.PerspectiveCamera(120, 1, 1, 1e5); downCam.up.set(0, 0, -1);
   const skyline = new Float32Array(BINS).fill(-1); let scanBin = 0; // Google's part of the skyline
   const eye = () => new THREE.Vector3(0, (ground ?? 0) + eyeUp, 0);
-  // the street, not the roof or spire you might be standing next to: the lowest of a ring of probes around you
+  // the street, not the roof or spire you might be standing next to (and on a summit, the summit)
   function probeGround() {
     if (!tiles || probeN++ % 20) return;
-    // 24 probes on rings out to 150 m: in an old town every probe near you can land on a roof
-    const hs2: number[] = [];
+    // 24 probes on rings out to 150 m, cast from above the highest mountains (a probe starting inside a summit
+    // found the mountain's underside)
+    const pts: { x: number; z: number; y: number }[] = [];
     for (let i = 0; i < 25; i++) {
       const r = i === 0 ? 0 : [40, 90, 150][(i - 1) % 3], a = (i / 24) * Math.PI * 2 * 2.618;
-      ray.set(new THREE.Vector3(Math.cos(a) * r, 1500, Math.sin(a) * r), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 4000;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      ray.set(new THREE.Vector3(x, 9500, z), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
       const hs = ray.intersectObject(tiles.group, true);
-      if (hs.length) hs2.push(hs[hs.length - 1].point.y);
+      if (hs.length) pts.push({ x, z, y: hs[hs.length - 1].point.y });
     }
-    hs2.sort((x, y) => x - y);
-    const low = hs2.length >= 5 ? hs2[Math.floor(hs2.length * 0.15)] : Infinity; // a low percentile: streets, not a hole or the river
-    // detail refines over time: always take the latest lowest surface (a roof or spire is never the lowest of nine)
-    if (isFinite(low)) ground = ground === null ? low : ground + (low - ground) * 0.5;
+    if (pts.length < 5) return;
+    let low: number;
+    const terr = osm?.terrainDone ? osm : null, t0 = terr?.heightAt(0, 0);
+    if (terr && t0 != null) {
+      // with the terrain known: Google's surface minus the terrain is the datum offset plus whatever stands on the
+      // ground (roofs, trees). A low percentile of that is the datum, so your ground is the terrain under you plus
+      // it: the street in an old town, and the top on a summit (a ring's lowest point would be down its slopes)
+      const res = pts.map((p) => { const h = terr.heightAt(p.x, p.z); return h == null ? NaN : p.y - h; }).filter(isFinite).sort((x, y) => x - y);
+      if (res.length < 5) return;
+      low = t0 + res[Math.floor(res.length * 0.15)];
+    } else {
+      const hs2 = pts.map((p) => p.y).sort((x, y) => x - y);
+      low = hs2[Math.floor(hs2.length * 0.15)]; // a low percentile: streets, not a hole or the river
+    }
+    // detail refines over time: always take the latest
+    ground = ground === null ? low : ground + (low - ground) * 0.5;
   }
   function scanSkyline() {
     if (!tiles || ground === null) return;
@@ -214,7 +228,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   let creditT = 0;
 
   /** In the hybrid: the free near world is placed and showing (so Google's near tiles are hidden). */
-  const nearShown = () => source === 'hybrid' && !!osm?.ready && ground !== null;
+  const nearShown = () => false; // Google's own ground near you is shown (see NEAR_M)
   const sph = new THREE.Box3(), sphS = new THREE.Sphere();
   /** Hides Google's tiles that lie within the near radius (they stay loaded: the ground is still measured on them). */
   function cutNear() {
@@ -261,8 +275,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     source = world === 'google' ? 'google' : 'hybrid';
     if (source === 'hybrid') {
       osm = osmWorld(lat, lon, { nearOnly: NEAR_M, onMesh: bindMap });
-      osm.group.visible = false; // until Google's ground is known and it can be laid level with it
-      scene.add(osm.group);
+      osm.group.visible = false; // never drawn in the hybrid: its terrain is only measured
     }
     const t = new TilesRenderer();
     t.registerPlugin(new GoogleCloudAuthPlugin({ apiToken: opts.mapsKey, autoRefreshToken: true }));
@@ -271,8 +284,10 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     // lights passes (which override materials) would draw those flat parents over the buildings
     // detail where you are first: full detail near, less toward the horizon (which is all grazing angles), and more
     // tiles decoded at once
-    t.errorTarget = opts.phone ? 10 : 5;
-    t.errorFalloff = opts.phone ? 20 : 14; t.errorFalloffDensity = 3e-4;
+    // (measured in a German town: a target of 5 needed ~1,800 tiles and 90 s to finish, and looked worse while it
+    // got there; 10 finishes in ~20 s with ~850 tiles, and from street height the photos look the same)
+    t.errorTarget = opts.phone ? 14 : 10;
+    t.errorFalloff = opts.phone ? 26 : 20; t.errorFalloffDensity = 3e-4;
     t.loadSiblings = false;
     // the default budget (~0.4 GB) fills before the street around you reaches full detail, and a full cache stops
     // refining without a word; desktop GPUs can hold more
@@ -362,7 +377,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       if (source === 'hybrid' && osm) {
         const g0 = osm.ground;
         if (osm.ready && ground !== null && g0 !== null) {
-          nearOffset = ground - g0; osm.group.position.y = nearOffset; osm.group.visible = true;
+          nearOffset = ground - g0;
           const ey = ground + eyeUp - nearOffset;
           if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer) { oSky.set(osm.skyline(ey)); skyEye = ey; skyVer = osm.version; }
         }

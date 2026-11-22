@@ -1,4 +1,4 @@
-// Farside's app shell over the universe: Sky · 3D space · AR, the layers sheet, the AI status, and the ask bar with an
+// Farside's app shell: Here · Space · Camera, the travel and layers sheets, the AI status, and the ask bar with an
 // answer card that shows the real stages (understood → computed → answered) and moves the universe to the answer.
 import { ai } from "../firebase";
 import { createGuide, type Source } from "../ai/guide";
@@ -6,6 +6,7 @@ import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
 import { showCard, closeCard, askOnOpen, type Anchor } from "./inspect";
+import { arrive } from "./veil";
 import { classify, hourAt, totalCover, trend, type Forecast } from "../engine/weather";
 import type { AnnotationTarget } from "../universe/annotate.js";
 import type { Data } from "../universe/data.js";
@@ -22,6 +23,7 @@ type Universe = {
   closeObject(): void;
   turnToDir(dir: unknown): boolean;
   pick(t: AnnotationTarget): void;
+  landmarks: { name: string; kind: string; sub: string; lat: number; lon: number; distM: number; elevation?: number; visible: boolean }[];
   annot: {
     screenOf(t: AnnotationTarget): { x: number; y: number } | null; dirOf(t: AnnotationTarget): unknown;
     mentions(text: string): { target: AnnotationTarget; at: number; len: number; name: string }[];
@@ -51,7 +53,40 @@ function weatherFacts(): Record<string, unknown> | undefined {
   } };
 }
 
+/** Travel on Earth: you land at a place, your surroundings are built there and the sky re-forms over it. */
+let home: Obs | null = null;
+async function landAt(lat: number, lon: number, label: string) {
+  const v = universe(), obs = shellObs!;
+  if (!home) home = { lat: obs.lat, lon: obs.lon, label: obs.label };
+  closeCard(); v?.closeObject(); if (v?.inSpace) v.setSpace(false);
+  Object.assign(obs, { lat, lon, label, source: "travel" });
+  homeBtn();
+  await arrive(`Landing at ${label}`, "The ground in 3D, and the sky over it, re-formed for here", { minMs: 1200 });
+}
+let shellObs: Obs | null = null;
+/** A place on Earth by name (Open-Meteo's free geocoder, from GeoNames). */
+async function findPlace(name: string): Promise<{ lat: number; lon: number; label: string } | null> {
+  try {
+    const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=${encodeURIComponent(name)}`);
+    const hit = (await r.json()).results?.[0];
+    return hit ? { lat: hit.latitude, lon: hit.longitude, label: [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(", ") } : null;
+  } catch { return null; }
+}
+function homeBtn() {
+  let b = document.getElementById("home-btn") as HTMLButtonElement | null;
+  const away = !!home && (Math.abs(home.lat - shellObs!.lat) > 1e-4 || Math.abs(home.lon - shellObs!.lon) > 1e-4);
+  if (!away) { b?.remove(); return; }
+  if (!b) {
+    b = document.createElement("button"); b.id = "home-btn"; b.className = "pill"; b.type = "button";
+    b.onclick = () => { if (home) { const h = home; home = null; landAt(h.lat, h.lon, h.label).then(() => { home = null; homeBtn(); }); } };
+    document.querySelector("#appbar .brand")?.after(b); // beside the name, clear of the mode switch
+  }
+  const nm = home!.label.replace(/\s*\(.*\)$/, "").split(",")[0].trim();
+  b.textContent = /^-?\d/.test(nm) ? "← Back home" : `← Back to ${nm}`;
+}
+
 export function initShell(opts: ShellOptions) {
+  shellObs = opts.obs;
   const { obs } = opts;
   if (!opts.phone) $("appbar").querySelector<HTMLButtonElement>('[data-mode="ar"]')!.hidden = true;
   if (!document.body.classList.contains("ar")) { const go = () => { const u = universe(); if (u) u.screenMode(); else setTimeout(go, 200); }; go(); }
@@ -76,9 +111,42 @@ export function initShell(opts: ShellOptions) {
 
   // ---------------------------------------------------------------- layers sheet
   const sheet = $("tools"), lb = $("layers-btn");
-  const showSheet = (on: boolean) => { sheet.hidden = !on; lb.setAttribute("aria-expanded", String(on)); };
+  const showSheet = (on: boolean) => { sheet.hidden = !on; lb.setAttribute("aria-expanded", String(on)); if (on) showTravel(false); };
   lb.onclick = () => showSheet(sheet.hidden);
-  addEventListener("keydown", (e) => { if (e.key === "Escape") showSheet(false); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape") { showSheet(false); showTravel(false); } });
+
+  // ---------------------------------------------------------------- travel sheet: anywhere on Earth, or out to the planets
+  const tsheet = $("travel"), tb = $("travel-btn"), tmsg = $("travel-msg");
+  function showTravel(on: boolean) {
+    tsheet.hidden = !on; tb.setAttribute("aria-expanded", String(on));
+    if (!on) return;
+    sheet.hidden = true; lb.setAttribute("aria-expanded", "false");
+    tmsg.textContent = ""; fillNear();
+    setTimeout(() => $<HTMLInputElement>("travel-q").focus(), 50);
+  }
+  tb.onclick = () => showTravel(tsheet.hidden);
+  const dest = (title: string, sub: string, go: () => void) => {
+    const b = document.createElement("button"); b.type = "button"; b.innerHTML = "<span></span><small></small>";
+    b.querySelector("span")!.textContent = title; b.querySelector("small")!.textContent = sub;
+    b.onclick = () => { showTravel(false); go(); }; return b;
+  };
+  function fillNear() {
+    const L = universe()?.landmarks ?? [];
+    const pick = [...L.filter((l) => l.kind === "peak" && l.elevation).sort((a, b) => (b.elevation ?? 0) - (a.elevation ?? 0)).slice(0, 5),
+      ...L.filter((l) => l.kind === "place" && l.sub !== "village").sort((a, b) => a.distM - b.distM).slice(0, 3)];
+    if (!pick.length) return;
+    $("travel-near").replaceChildren(...pick.map((l) => dest(l.name, `${l.kind === "peak" ? `${Math.round(l.elevation!).toLocaleString("en-US")} m · ` : ""}${(l.distM / 1000).toFixed(l.distM < 10000 ? 1 : 0)} km`, () => landAt(l.lat, l.lon, l.name))));
+  }
+  const SPACE: [SolarSystemBody, string][] = [["Moon", "384,400 km"], ["Mars", "the red planet"], ["Jupiter", "largest planet"], ["Saturn", "the rings"], ["Venus", "brightest planet"], ["Sun", "our star"]];
+  $("travel-space").replaceChildren(...SPACE.map(([b, sub]) => dest(b, sub, () => { const v = universe(); if (!v) return; closeCard(); v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(b), 400); })));
+  $("travel").querySelector("form")!.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const q = $<HTMLInputElement>("travel-q"), text = q.value.trim(); if (!text) return;
+    tmsg.textContent = "Finding it…";
+    const hit = await findPlace(text);
+    if (!hit) { tmsg.textContent = navigator.onLine ? `Couldn't find “${text}”` : "Searching needs a connection"; return; }
+    q.value = ""; showTravel(false); landAt(hit.lat, hit.lon, hit.label);
+  });
   sheet.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => { if (b.dataset.id === "help" || b.dataset.id === "align") showSheet(false); }));
 
   // ---------------------------------------------------------------- AI status
@@ -94,14 +162,14 @@ export function initShell(opts: ShellOptions) {
       pill.innerHTML = `<span class="dot"></span><span>On-device AI · works offline</span>`;
     } else if (a === "downloadable" || a === "downloading") {
       pill.className = "pill";
-      pill.innerHTML = `<span class="dot"></span><span>Sky data ·</span><button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button>`;
+      pill.innerHTML = `<span class="dot"></span><span>Map &amp; sky data ·</span><button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button>`;
       $("dl").onclick = () => {
         $("dl").textContent = "getting on-device AI…";
         guide.prepare((f) => { const b = document.getElementById("dl"); if (b) b.textContent = `on-device AI ${Math.round(f * 100)}%`; }).then(showAi, showAi);
       };
     } else {
       pill.className = "pill cloud";
-      pill.innerHTML = `<span class="dot"></span><span>Sky data only · on-device AI needs Chrome</span>`;
+      pill.innerHTML = `<span class="dot"></span><span>Map &amp; sky data · on-device AI needs Chrome</span>`;
     }
   };
   showAi();
@@ -115,7 +183,7 @@ export function initShell(opts: ShellOptions) {
     ask(q.value, obs);
     q.value = "";
   });
-  for (const q of ["What can I see tonight?", "Where is Saturn?", "What's the bright one near the Moon?", "Take me to Jupiter"]) {
+  for (const q of ["What can I see tonight?", "Will it be clear tonight?", "Take me to Jupiter", "Take me to Zermatt"]) {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = q;
@@ -150,6 +218,15 @@ export function initShell(opts: ShellOptions) {
         else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d); }
       },
       fly: (body) => { const v = universe(); if (!v) return; closeCard(); v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(body), 400); },
+      travel: (tt) => {
+        if (tt.kind === "landmark") return { label: `Travel to ${tt.lm.name}`, go: () => landAt(tt.lm.lat, tt.lm.lon, tt.lm.name) };
+        if (tt.kind !== "candidate") return null;
+        const n = tt.cand.name, v = universe();
+        if (!v || mode === "ar") return null;
+        const body = (SOLAR_SYSTEM as readonly string[]).includes(n);
+        if (!body && tt.cand.kind !== "star") return null;
+        return { label: body ? `Fly to ${n}` : `Fly toward ${n}`, go: () => { v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(n), 400); } };
+      },
       close: () => universe()?.closeObject(),
       mentions: (text) => universe()?.annot.mentions(text) ?? [],
       same: (a, b) => universe()?.annot.same(a, b) ?? false,
@@ -233,6 +310,12 @@ async function ask(question: string, obs: Obs) {
   // the guide turns to it, opens it, and the answer continues in its panel, where you can keep talking about it
   const u0 = universe();
   const named = u0?.annot.mentions(question).filter((m) => m.target.kind !== "cloud") ?? [];
+  // "take me to Zermatt": a place on Earth (anything the sky doesn't know by name) → land there
+  const goTo = /^(?:take me to|travel to|fly to|go to|land (?:at|in|on))\s+(.+?)[?.!]*$/i.exec(question);
+  if (goTo && !named.length) {
+    const hit = await findPlace(goTo[1]);
+    if (hit) { $("cards").replaceChildren(); landAt(hit.lat, hit.lon, hit.label); return; }
+  }
   const nearRef = /\b(near|next to|beside|by|left of|right of|above|below)\b/i.test(question);
   if (u0 && named.length === 1 && !nearRef && !(mode === "space" && /\b(take me|fly|go to|travel|land)\b/i.test(question))) {
     $("cards").replaceChildren(); document.body.classList.remove("asking");

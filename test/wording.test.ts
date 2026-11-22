@@ -28,9 +28,13 @@ describe("narration in the app", () => {
   it("uses the phone version of a line when there is one", () => { setInputMode("touch"); expect(appLine("line:tut-1", LINES, has)).toBe("line:tut-1-phone"); });
   it("skips lines that only make sense with hands in a headset", () => {
     setInputMode("mouse");
-    expect(appLine("line:help", LINES, has)).toBeNull();
     expect(appLine("line:palm", LINES, has)).toBeNull();
-    expect(appLine("line:epoch", LINES, has)).toBeNull();
+  });
+  it("speaks the help and deep-time lines, now written for mouse and touch", () => {
+    setInputMode("mouse");
+    expect(appLine("line:help", LINES, has)).toBe("line:help");
+    expect(appLine("line:epoch", LINES, has)).toBe("line:epoch");
+    expect(LINES.help).not.toMatch(/pinch|glance|lean/i);
   });
   it("keeps lines that fit an app", () => { setInputMode("mouse"); expect(appLine("line:welcome", LINES, has)).toBe("line:welcome"); expect(appLine("line:cmb", LINES, has)).toBe("line:cmb"); });
 });

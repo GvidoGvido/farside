@@ -204,18 +204,18 @@ export function buildSky(data: Data, tex: Record<string, THREE.Texture>, px: num
   }
   // tonight's constellations, faint amber, so the new shapes read against the old
   const ghostGeo = new LineSegmentsGeometry();
-  const ghostMat = new LineMaterial({ color: 0xffb547, linewidth: 1.3, dashed: true, dashSize: 1.2, gapSize: 0.9, transparent: true, opacity: 0, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending });
+  const ghostMat = new LineMaterial({ color: 0x46e3c8, linewidth: 1.3, dashed: true, dashSize: 1.2, gapSize: 0.9, transparent: true, opacity: 0, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending });
   const ghost = new LineSegments2(ghostGeo, ghostMat); ghost.frustumCulled = false; ghost.renderOrder = 1; deepG.add(ghost);
   // the pole's 25,800-year circle among the stars, with the pole stars of other ages marked on it
   const PR = R * 0.97, circ: THREE.Vector3[] = [];
   for (let k = 0; k <= 256; k++) circ.push(poleDir((k / 256) * 25772).multiplyScalar(PR));
-  const circle = new THREE.Line(new THREE.BufferGeometry().setFromPoints(circ), new THREE.LineDashedMaterial({ color: 0xffb547, transparent: true, opacity: 0.45, dashSize: 6, gapSize: 5, depthTest: false, depthWrite: false }));
+  const circle = new THREE.Line(new THREE.BufferGeometry().setFromPoints(circ), new THREE.LineDashedMaterial({ color: 0x46e3c8, transparent: true, opacity: 0.45, dashSize: 6, gapSize: 5, depthTest: false, depthWrite: false }));
   circle.computeLineDistances(); circle.renderOrder = 1; deepG.add(circle);
   for (const [y, n, when] of [[0, 'Polaris', 'today'], [-4800, 'Thuban', '2800 BC'], [2000, 'Errai', 'AD 4000'], [12000, 'Vega', 'AD 14,000']] as [number, string, string][]) {
     const t = label([serif(n, 22, COL.white, true), mono(when, 11, COL.amber, 2)], 24, { backdrop: true }); t.position.copy(poleDir(y)).multiplyScalar(PR); t.center.set(-0.12, 0.5); t.renderOrder = 61; deepG.add(t);
   }
   const ringC = document.createElement('canvas'); ringC.width = ringC.height = 128;
-  { const g = ringC.getContext('2d')!; g.strokeStyle = '#ffb547'; g.lineWidth = 6; g.beginPath(); g.arc(64, 64, 44, 0, Math.PI * 2); g.stroke(); g.lineWidth = 4; for (let a = 0; a < 4; a++) { const r = a * Math.PI / 2; g.beginPath(); g.moveTo(64 + Math.cos(r) * 50, 64 + Math.sin(r) * 50); g.lineTo(64 + Math.cos(r) * 62, 64 + Math.sin(r) * 62); g.stroke(); } }
+  { const g = ringC.getContext('2d')!; g.strokeStyle = '#46e3c8'; g.lineWidth = 6; g.beginPath(); g.arc(64, 64, 44, 0, Math.PI * 2); g.stroke(); g.lineWidth = 4; for (let a = 0; a < 4; a++) { const r = a * Math.PI / 2; g.beginPath(); g.moveTo(64 + Math.cos(r) * 50, 64 + Math.sin(r) * 50); g.lineTo(64 + Math.cos(r) * 62, 64 + Math.sin(r) * 62); g.stroke(); } }
   const ringT = new THREE.CanvasTexture(ringC); ringT.colorSpace = THREE.SRGBColorSpace;
   const poleMark = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringT, transparent: true, depthTest: false, depthWrite: false })); poleMark.scale.setScalar(40); poleMark.renderOrder = 62; deepG.add(poleMark);
   const poleTag = label([mono('Earth’s pole', 11, COL.amber, 3)], 14, { backdrop: true }); poleTag.center.set(-0.25, 2.2); poleTag.renderOrder = 62; poleMark.add(poleTag); poleTag.scale.multiplyScalar(1 / 40);
@@ -312,7 +312,7 @@ export function buildSky(data: Data, tex: Record<string, THREE.Texture>, px: num
       const e = x * Math.cos(pa) + y * Math.sin(pa), n = -x * Math.sin(pa) + y * Math.cos(pa);
       pts.push(v.clone().addScaledVector(east, e).addScaledVector(north, n).normalize().multiplyScalar(R * 0.996));
     }
-    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xffb547, transparent: true, opacity: 0.1, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+    const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x46e3c8, transparent: true, opacity: 0.1, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }));
     l.renderOrder = 3; l.visible = !HAS_PHOTO.has(o.id); dsoGroup.add(l);
     const t = label([mono(o.id, 11, COL.amber, 2)], 3.2); t.position.copy(v.clone().addScaledVector(north, b * 1.15).normalize().multiplyScalar(R * 0.996)); t.center.set(0.5, 0); t.material.opacity = 0.7; dsoGroup.add(t);
     return v;
@@ -349,7 +349,7 @@ export function buildSky(data: Data, tex: Record<string, THREE.Texture>, px: num
   const orbits = new THREE.Group(); orbits.visible = false; sky.add(orbits);
   const orbitCircle = new THREE.BufferGeometry().setFromPoints(Array.from({ length: 160 }, (_, k) => new THREE.Vector3(Math.cos((k / 160) * Math.PI * 2), Math.sin((k / 160) * Math.PI * 2), 0)));
   const orbitRings = [...bodies.map((b, i) => ({ b, i })).filter(({ b }) => b.kind === 'planet' || b.kind === 'dwarf').map(({ i }) => ({ i, earth: false })), { i: -1, earth: true }].map((o) => {
-    const line = new THREE.LineLoop(orbitCircle, new THREE.LineBasicMaterial({ color: o.earth ? 0x8fc4ff : 0xffb547, transparent: true, opacity: 0, depthWrite: false, depthTest: false }));
+    const line = new THREE.LineLoop(orbitCircle, new THREE.LineBasicMaterial({ color: o.earth ? 0x8fc4ff : 0x46e3c8, transparent: true, opacity: 0, depthWrite: false, depthTest: false }));
     line.renderOrder = 2; orbits.add(line);
     return { ...o, line, n: new THREE.Vector3(0, 0, 1), km: 1.496e8 };
   });

@@ -245,17 +245,18 @@ export const LINES: Record<string, string> = {
   'tut-2-phone': 'Drag to spin it around. Tap to close it.',
   'tut-4': 'Glance down, and reach for the tools at your lap. Try Deep time.',
   'tut-4-phone': 'Your tools are at the bottom of the screen. Try the time-lapse.',
-  help: 'Look at anything, and it locks on. Pinch to open it. Pinch and drag to spin it. Glance down for your tools.',
+  help: 'Drag to look around. Click anything, a star, a planet, a peak or a town, to open it, and ask about it. Every card can take you there. Travel, at the top, goes anywhere on Earth, or out to the planets.',
   lapse: 'Watch the next ten hours of sky. The stars are fixed. It is the Earth that turns.',
-  space: 'Every star now sits in its true direction, in the true order of distance. The nearest are within reach. Lean, and look around.',
+  space: 'This is space, to scale in direction and distance. Every star sits where it really is. Scroll to fly, and drag to look around.',
   'voice-on': 'Voice guide on.',
-  edge: 'You have left every star we have measured. Beyond here, the map is blank. The stars around you now are real in kind, but not in place. The golden beacon behind you is the Sun. Pinch and hold it, and you will glide home. Somewhere out here, six discoveries are waiting.',
+  edge: 'You have left every star we have measured. Beyond here, the map is blank. The stars around you now are real in kind, but not in place. The beacon behind you is the Sun. Click and hold it, and you will glide home. Somewhere out here, six discoveries are waiting.',
   cmb: 'This is the oldest light in the universe. It set out thirteen point eight billion years ago, just three hundred and eighty thousand years after the Big Bang, when space first became clear enough for light to cross it. It reaches you from every direction at once. Those faint ripples, warmer and cooler by a hundred-thousandth of a degree, are the seeds of every galaxy, every star, and of you.',
+
   palm: 'Tip: turn a hand palm up, and the object will float down to rest above it.',
   'iss-now': 'The International Space Station is passing over you right now.',
   'css-now': 'China\'s Tiangong space station is passing over you right now.',
-  welcome: 'Welcome. This is your sky, tonight, exactly as it is above you.',
-  epoch: 'Deep time. Every star you see is moving, and so is the axis of the Earth. Pinch, and drag sideways, to travel up to two hundred thousand years, into the past, or the future.',
+  welcome: 'Welcome to Farside. This is where you are, all the way out. The ground around you, every peak and town named, and the real sky above it. Ask about anything you see, and go there.',
+  epoch: 'Deep time. Every star you see is moving, and so is the axis of the Earth. Drag sideways to travel up to two hundred thousand years, into the past, or the future.',
   'epoch-thuban': 'Five thousand years ago, the pole star was Thuban, in the constellation of Draco.',
   'epoch-vega-past': 'At the end of the last Ice Age, the bright star Vega marked the north.',
   'epoch-errai': 'In two thousand years, Polaris hands the pole to Errai, in Cepheus.',
@@ -278,7 +279,7 @@ export function narration(info: { kicker: string; title: string; sub?: string; s
 export function helpCard(phone: boolean) {
   const rows: [string, string][] = phone
     ? [['Point', 'Hold the phone up to the sky; it follows the real one.'], ['Aim', 'Put something in the centre ring — it locks on by itself.'], ['Tap', 'Open it. Drag to spin it. Tap again to close.'], ['Line up', 'Off a little? Drag sideways on the sky to turn north. Two fingers match the zoom.'], ['Toolbar', '3D space · horizon · time-lapse · voice · help, at the bottom.']]
-    : [['Look', 'Look at a star, planet or comet — it locks on by itself.'], ['Pinch', 'Open it. A quick pinch again closes it.'], ['Pinch + drag', 'Spin the planet or model, with either hand.'], ['Both hands', 'Pull apart to resize a model — or, in 3D space, the universe.'], ['Fly', 'Pinch with both hands and pull them toward you.'], ['Deep time', 'Pinch and drag sideways to travel 200,000 years. The stars move on their real paths.'], ['Fly far', 'Past the last measured star, discoveries wait. Pinch and hold a beacon to travel there.'], ['Tools', 'Look down: a Tools handle waits at your lap. Reach toward it, or look at it and pinch, to open the panel. Poke a button, or look at it and pinch. Close it with ✕, or just look up.'], ['Hold a pinch', 'During alignment: skip it.']];
+    : [['Look', 'Drag to look around; scroll to zoom. What sits in the middle locks on by itself.'], ['Open', 'Click anything: a star, planet, peak, town or landmark. Its facts branch off it, and you can ask about it.'], ['Travel', 'Every card can take you there. Or use Travel at the top: any place on Earth by name, or out to the planets.'], ['Here · Space', 'Here is where you stand. Space is the universe to scale: scroll to fly, drag to steer.'], ['Ask', 'The bar at the bottom: what you can see, the weather, or “take me to Zermatt”.'], ['Layers', 'Deep sky, clouds, deep time, a time-lapse, and Save this place for use with no signal.']];
   // lay out once on a scratch canvas to find the height the text needs, then draw at exactly that size (nothing cut off)
   const W0 = 1000;
   const layout = (g: CanvasRenderingContext2D, W: number, draw: boolean) => {
@@ -289,8 +290,8 @@ export function helpCard(phone: boolean) {
       y = Math.max(y + 96, wrap(g, v, 330, y + 18, W - 380, 42) + 22);
     }
     g.font = `italic 400 34px ${FONT.serif}`; g.fillStyle = draw ? '#f7e6c4' : 'rgba(0,0,0,0)';
-    y = wrap(g, 'Everything works seated and with one hand. The voice guide reads each panel aloud — mute it from the tools.', 44, y + 16, W - 88, 42);
-    if (draw) { g.font = `500 22px ${FONT.mono}`; g.fillStyle = 'rgba(244,241,234,0.5)'; tracked(g, 'PINCH ANYWHERE TO CLOSE', 44, y + 34, 3); }
+    y = wrap(g, 'Answers come from the real sky and the real map, worded by AI on your device. The voice guide reads aloud; mute it in Layers.', 44, y + 16, W - 88, 42);
+    if (draw) { g.font = `500 22px ${FONT.mono}`; g.fillStyle = 'rgba(244,241,234,0.5)'; tracked(g, 'CLICK ANYWHERE TO CLOSE', 44, y + 34, 3); }
     return y + 100;
   };
   const scratch = document.createElement('canvas').getContext('2d')!;

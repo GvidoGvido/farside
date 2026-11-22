@@ -12,6 +12,7 @@ import { DSO as DSO_FACTS, STAR as STAR_FACTS } from "../universe/facts.js";
 import { PLANET } from "../engine/reference";
 import { altAzOfJ2000, compass, position, riseSet, riseSetJ2000, SOLAR_SYSTEM, type Observer, type SolarSystemBody } from "../engine/sky";
 import type { Source, createGuide } from "../ai/guide";
+import { lead, wikiFor } from "./wiki";
 
 type Guide = ReturnType<typeof createGuide>;
 export type Anchor = { x: number; y: number; r: number; ring: number };
@@ -23,6 +24,8 @@ export type CardContext = {
   anchor: (t: AnnotationTarget) => Anchor | null;
   show: (t: AnnotationTarget) => void;
   fly: (body: SolarSystemBody) => void;
+  /** where this thing can take you: a place on Earth to land at, or a body to fly to in 3D space (null: nowhere) */
+  travel: (t: AnnotationTarget) => { label: string; go: () => void } | null;
   close: () => void;
   /** every thing named in a text, and whether two things are the same (the annotator's index) */
   mentions: (text: string) => { target: AnnotationTarget; at: number; len: number; name: string }[];
@@ -79,6 +82,8 @@ export type Branch = { k: string; v: string; long?: boolean };
 type Card = {
   kicker: string; title: string; subtitle?: string; stats: [string, string][]; facts: Record<string, unknown>;
   branches: Branch[]; suggest: string[]; body?: SolarSystemBody;
+  /** a place on the map: look up its Wikipedia article (more branches, and the story for the AI) */
+  wiki?: { name: string; lat: number; lon: number; big: boolean };
 };
 
 const starColour = (t: number) => t > 25000 ? "blue" : t > 10000 ? "blue-white" : t > 7500 ? "white" : t > 6000 ? "yellow-white" : t > 5200 ? "yellow" : t > 3700 ? "orange" : "red";
@@ -238,7 +243,8 @@ export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "ob
     ];
     return { kicker: `${kind} · OpenStreetMap`, title: l.name, stats,
       branches: [{ k: "Distance", v: dist }, { k: "Direction", v: compass(l.bearing) }, ...(l.elevation ? [{ k: "Height", v: `${Math.round(l.elevation)} m` }] : [])],
-      suggest: l.kind === "peak" ? ["How high is it?", "How far away is it?", "Could I see it in the dark?"] : ["How far away is it?", "What is it?", "Which way is it?"],
+      suggest: l.kind === "peak" ? ["How high is it?", "Could I see it in the dark?", "Take me there"] : ["What is it?", "How far away is it?", "Take me there"],
+      wiki: { name: l.name, lat: l.lat, lon: l.lon, big: l.kind === "place" },
       facts: { object: l.name, kind: kind.toLowerCase(), elevation_m: l.elevation ? Math.round(l.elevation) : undefined, distance: dist, direction: dir, now: `${dir}, ${angle}`, visible_from_here: l.visible, source: "OpenStreetMap" } };
   }
 
@@ -350,7 +356,7 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
   el.className = "card obj"; el.id = "obj-panel";
   el.setAttribute("aria-label", c.title);
   el.innerHTML = `
-    <header><button class="x" aria-label="Close">×</button><div class="kicker"></div><h2></h2><div class="sub"></div></header>
+    <header><button class="x" aria-label="Close">×</button><div class="kicker"></div><h2></h2><div class="sub"></div><div class="go"></div></header>
     <div class="scroll">
       <p class="desc"><span class="caret"></span></p>
       <div class="desc-src"></div>
@@ -371,8 +377,17 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
   document.body.append(el);
   document.body.classList.add("obj-open");
 
-  const removeBranches = branchesOverlay(c.branches, () => ctx.anchor(t), (b) => converse(b.long ? `Tell me more: ${b.v}` : `Tell me more about its ${b.k.toLowerCase()}: ${b.v}`));
+  const pickBranch = (b: Branch) => converse(b.long ? `Tell me more: ${b.v}` : `Tell me more about its ${b.k.toLowerCase()}: ${b.v}`);
+  let removeBranches = branchesOverlay(c.branches, () => ctx.anchor(t), pickBranch);
   let alive = true;
+  // travel: land at a place on Earth (the sky re-forms over it), or fly to a body in 3D space
+  const trip = ctx.travel(t), goEl = el.querySelector<HTMLElement>(".go")!;
+  if (trip) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "travel";
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h15M13 6l6 6-6 6"/></svg><span></span>`;
+    b.querySelector("span")!.textContent = trip.label; b.onclick = () => { close(); trip.go(); };
+    goEl.append(b);
+  } else goEl.remove();
   const descAbort = new AbortController();
   const close = (fromUniverse = false) => {
     if (!alive) return; alive = false; descAbort.abort();
@@ -444,7 +459,8 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
     const found = intent === "identify" ? f.candidates?.[0]?.name : intent === "brightest" ? f.visible_now?.[0]?.name : undefined;
     const foundT = found ? ctx.mentions(found)[0]?.target : undefined;
     const note = (text: string) => { const n = document.createElement("div"); n.className = "did"; n.textContent = text; acts.append(n); scroll.scrollTop = scroll.scrollHeight; };
-    if (intent === "travel" && target) { note(`Flying to ${target}…`); setTimeout(() => alive && ctx.fly(target as SolarSystemBody), 900); }
+    if (intent === "travel" && trip && (!a.action.target || a.action.target === "none" || a.action.target === c.body)) { note(`${trip.label}…`); setTimeout(() => { if (alive) { close(); trip.go(); } }, 900); }
+    else if (intent === "travel" && target) { note(`Flying to ${target}…`); setTimeout(() => alive && ctx.fly(target as SolarSystemBody), 900); }
     else if (foundT && !ctx.same(foundT, t)) { note(`Opening ${found}…`); setTimeout(() => alive && hop(foundT, null), 700); }
     else if (intent === "where" || intent === "rise_set" || intent === "identify") { const w = ctx.point(t); if (w) note(w); }
     scroll.scrollTop = scroll.scrollHeight;
@@ -460,6 +476,24 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
     requestAnimationFrame(() => { scroll.scrollTop = scroll.scrollHeight; });
   }
   if (pendingQ) { const q = pendingQ; pendingQ = null; setTimeout(() => converse(q, true), 450); }
+
+  // a place on the map: its Wikipedia article adds the story (branches, a line under the name, facts for the AI)
+  if (c.wiki) {
+    const w = c.wiki;
+    wikiFor(w.name, w.lat, w.lon, w.big).then((a) => {
+      if (!a || !alive) return;
+      c.facts = { ...c.facts, wikipedia: { title: a.title, description: a.description, summary: a.extract.slice(0, 900) } };
+      if (a.description && !c.subtitle) { const s2 = document.createElement("div"); s2.className = "sub"; s2.textContent = a.description; el.querySelector("h2")!.after(s2); }
+      const more: Branch[] = [
+        ...(a.description ? [{ k: "What it is", v: a.description }] : []),
+        { k: "Did you know", v: lead(a.extract), long: true },
+      ];
+      removeBranches(); removeBranches = branchesOverlay([...more, ...c.branches], () => ctx.anchor(t), pickBranch);
+      const src2 = document.createElement("a"); src2.className = "wiki"; src2.href = a.url; src2.target = "_blank"; src2.rel = "noopener";
+      src2.textContent = `Wikipedia${a.lang !== "en" ? ` (${a.lang})` : ""} · ${a.title} ↗`;
+      el.querySelector(".stats")!.after(src2);
+    });
+  }
 
   // the description, written from the facts
   const desc = el.querySelector<HTMLElement>(".desc")!, src = el.querySelector<HTMLElement>(".desc-src")!;

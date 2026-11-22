@@ -3,16 +3,17 @@ import * as THREE from 'three';
 import { appWording } from './wording.js';
 
 export const FONT = {
-  mono: "'JetBrains Mono', ui-monospace, Menlo, monospace",
-  serif: "'Instrument Serif', Georgia, serif",
-  sans: "'Inter Tight', 'Helvetica Neue', Arial, sans-serif",
+  mono: "'IBM Plex Mono', ui-monospace, Menlo, monospace",
+  // the display face: Archivo, set wide (an instrument's lettering); the name 'serif' is historical
+  serif: "'Archivo', 'Helvetica Neue', Arial, sans-serif",
+  sans: "'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif",
 };
-export const COL = { white: '#f4f1ea', dim: 'rgba(244,241,234,0.55)', faint: 'rgba(244,241,234,0.32)', amber: '#ffb547', cyan: '#8fe8ff', red: '#ff6a4d' };
+export const COL = { white: '#eaf3f3', dim: 'rgba(234,243,243,0.58)', faint: 'rgba(234,243,243,0.34)', amber: '#46e3c8', cyan: '#8fe8ff', red: '#ff6a4d' };
 
 export async function fontsReady() {
   try {
     await Promise.all([
-      document.fonts.load(`500 40px ${FONT.mono}`), document.fonts.load(`400 40px ${FONT.serif}`), document.fonts.load(`italic 400 40px ${FONT.serif}`),
+      document.fonts.load(`500 40px ${FONT.mono}`), document.fonts.load(`500 40px ${FONT.serif}`), document.fonts.load(`600 40px ${FONT.serif}`),
       document.fonts.load(`600 40px ${FONT.sans}`),
     ]);
   } catch { /* fall back to system fonts */ }
@@ -56,7 +57,7 @@ export function label(runs: Run[], height: number, opts: { align?: 'left' | 'cen
   return s;
 }
 export const mono = (text: string, size: number, color = COL.white, track = 1.5): Run => ({ text, font: `500 {s}px ${FONT.mono}`, color, size, track, upper: true });
-export const serif = (text: string, size: number, color = COL.white, italic = false): Run => ({ text, font: `${italic ? 'italic ' : ''}400 {s}px ${FONT.serif}`, color, size });
+export const serif = (text: string, size: number, color = COL.white, italic = false): Run => ({ text, font: `${italic ? 500 : 600} {s}px ${FONT.serif}`, color, size: size * 0.86 });
 
 /** A flat panel drawn with a callback on a canvas, returned as a mesh of world width `w`. */
 export function panel(wPx: number, hPx: number, wWorld: number, draw: (g: CanvasRenderingContext2D, w: number, h: number) => void, ss = 1) {

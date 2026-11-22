@@ -214,7 +214,7 @@ export function airglow() {
 // ---------------------------------------------------------------- lock-on shockwave
 export function shockwave() {
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uK: { value: 1 }, uCol: { value: new THREE.Color(0xffb547) } },
+    uniforms: { uK: { value: 1 }, uCol: { value: new THREE.Color(0x46e3c8) } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: /* glsl */ `uniform float uK; uniform vec3 uCol; varying vec2 vUv;
       void main(){ float r = length(vUv - 0.5) * 2.0; float ring = exp(-pow((r - uK * 0.8) / (0.04 + 0.08 * uK), 2.0)); float core = exp(-r * r * 30.0) * (1.0 - uK);
