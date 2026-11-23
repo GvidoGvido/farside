@@ -312,8 +312,10 @@ export class ParallaxSystem extends createSystem({}) {
   private lmKey = ''; private lmBusy = false;
   private tickLandmarks() {
     const tr = this.bd?.terrain; if (!tr || this.lmBusy || tr.key === this.lmKey) return;
-    this.lmBusy = true; const key = tr.key;
+    this.lmBusy = true; const key = tr.key, from = this.earthAt;
     findLandmarks(ctx.obs.lat, ctx.obs.lon, tr).then((list) => {
+      // you travelled while they were being found: these belong to the place you left
+      if (from !== this.earthAt) return;
       this.lmKey = key; this.landmarks = list;
       // label what you can see: every town and peak in view, landmarks only nearby, at most ~120 on the horizon
       const shown = list.filter((l) => l.visible && (l.kind !== 'landmark' || l.distM < 2500)).sort((a, b) => landmarkPriority(b) - landmarkPriority(a)).slice(0, 120);
@@ -337,12 +339,15 @@ export class ParallaxSystem extends createSystem({}) {
       if (this.wx.forecast) this.useForecast(this.wx.forecast);
     }
     const at = `${ctx.obs.lat.toFixed(3)},${ctx.obs.lon.toFixed(3)}`;
-    if (at !== this.earthAt) { this.earthAt = at; this.bd.place(ctx.obs.lat, ctx.obs.lon); this.annot.setLandmarks([]); }
+    if (at !== this.earthAt) { this.earthAt = at; this.bd.place(ctx.obs.lat, ctx.obs.lon); this.annot.setLandmarks([]); this.landmarks = []; this.lmKey = ''; }
     this.tickLandmarks();
     const cam = ctx.world.camera as THREE.PerspectiveCamera;
     const visible = !this.phone && this.groundOn && this.unfold < 0.3 && this.epoch.years === 0;
     const camLocal = this.sky.local.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(cam.getWorldQuaternion(new THREE.Quaternion()));
     this.bd.update({ blur: false, visible, camLocal, fov: cam.fov, aspect: cam.aspect, date: this.now(), moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), up: this.ascentM, timeScale: this.lapse ? (LAPSE_HOURS * 3600) / LAPSE_SECONDS : 1, seeThrough: this.seeThrough, clouds: this.wxOn });
+    // arriving facing a wall: turned down the open street before the place is shown (not on a phone or in a headset,
+    // where the view is where you really look)
+    const openDir = this.bd.takeOpenDir(); if (openDir && !ctx.world.session && !this.phone) this.turnToDir(openDir, 0.01);
     // the backdrop replaces the photo ground, the old clouds and the airglow while it is on
     const on = this.bd.quad.visible;
     // the bright sky hides the stars: none by day, the brightest first through twilight

@@ -81,17 +81,27 @@ async function goTo(dest: string): Promise<string | null> {
     setTimeout(() => v.pick(sky), 250);
     return `Going to ${n}…`;
   }
+  const ask = ++placeAsk;
   const hit = await findPlace(dest); if (!hit) return null;
+  if (hit === "unreachable") return "unreachable";
+  // a newer search was made while this one was answered: that one decides where you go (a slow answer landed you in
+  // Furnace Creek after you had asked for Lagos)
+  if (ask !== placeAsk) return `Landing at ${hit.label}…`;
   void landAt(hit.lat, hit.lon, hit.label);
   return `Landing at ${hit.label}…`;
 }
 /** A place on Earth by name (Open-Meteo's free geocoder, from GeoNames). */
-async function findPlace(name: string): Promise<{ lat: number; lon: number; label: string } | null> {
-  try {
-    const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=${encodeURIComponent(name)}`);
-    const hit = (await r.json()).results?.[0];
-    return hit ? { lat: hit.latitude, lon: hit.longitude, label: [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(", ") } : null;
-  } catch { return null; }
+let placeAsk = 0;
+async function findPlace(name: string): Promise<{ lat: number; lon: number; label: string } | "unreachable" | null> {
+  // never left hanging on "Finding it…": a few seconds per try, and a second try (a busy connection, a dropped request)
+  for (let i = 0; i < 2; i++) {
+    try {
+      const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(6000) });
+      const hit = (await r.json()).results?.[0];
+      return hit ? { lat: hit.latitude, lon: hit.longitude, label: [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(", ") } : null;
+    } catch { /* timed out or failed: try once more */ }
+  }
+  return "unreachable"; // no answer at all: not the same as no such place
 }
 function homeBtn() {
   let b = document.getElementById("home-btn") as HTMLButtonElement | null;
@@ -179,6 +189,7 @@ export function initShell(opts: ShellOptions) {
     const q = $<HTMLInputElement>("travel-q"), text = q.value.trim(); if (!text) return;
     tmsg.textContent = "Finding it…";
     const did = await goTo(text.replace(/^(?:the|a|an)\s+/i, ""));
+    if (did === "unreachable") { tmsg.textContent = navigator.onLine ? "The place search isn't answering. Try again in a moment" : "Searching needs a connection"; return; }
     if (!did) { tmsg.textContent = navigator.onLine ? `Couldn't find “${text}”` : "Searching needs a connection"; return; }
     q.value = ""; showTravel(false);
   });
@@ -352,7 +363,7 @@ async function ask(question: string, obs: Obs) {
   const dest = travelRequest(question);
   if (dest && !meansHere(dest)) {
     const did = await goTo(dest);
-    if (did) { $("cards").replaceChildren(); document.body.classList.remove("asking"); return; }
+    if (did && did !== "unreachable") { $("cards").replaceChildren(); document.body.classList.remove("asking"); return; }
   }
   const nearRef = /\b(near|next to|beside|by|left of|right of|above|below)\b/i.test(question);
   if (u0 && named.length === 1 && !nearRef && !(mode === "space" && /\b(take me|fly|go to|travel|land)\b/i.test(question))) {

@@ -456,7 +456,7 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
         say(`Finding ${dest}…`);
         const did = await ctx.goTo(dest);
         busy = false;
-        if (alive) say(did ?? `I couldn't find ${dest} on the map or in the sky. Try a town or a peak's full name.`);
+        if (alive) say(did === "unreachable" ? "The place search isn't answering right now. Try again in a moment." : did ?? `I couldn't find ${dest} on the map or in the sky. Try a town or a peak's full name.`);
         return;
       }
     }

@@ -76,7 +76,9 @@ export type BodyState = { name: string; kind: string; geo: THREE.Vector3; topo: 
 export function bodyAt(eph: Ephemeris, idx: number, d: Date, obs: Observer, out?: BodyState): BodyState {
   const b = eph.bodies[idx];
   const t0 = Date.parse(eph.start + 'T00:00:00Z');
-  const f = (d.getTime() - t0) / 86400000 / eph.stepDays;
+  let f = (d.getTime() - t0) / 86400000 / eph.stepDays;
+  // an invalid date would make every index NaN and throw mid-frame: the table's start instead
+  if (!Number.isFinite(f)) f = 0;
   const i = Math.max(0, Math.min(b.km.length - 2, Math.floor(f)));
   const k = Math.max(0, Math.min(1, f - i));
   const a = b.km[i], c = b.km[i + 1];
