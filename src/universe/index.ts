@@ -10,7 +10,7 @@ import type { Observer } from './astro.js';
 import { isPhone, startPhoneAR } from './phone.js';
 import { initShell } from '../app/shell.js';
 import { setInputMode } from './wording.js';
-import { lastSaved, registerOffline, wireSaveButton } from '../app/offline.js';
+import { keepHome, lastSaved, registerOffline, wireSaveButton } from '../app/offline.js';
 
 // Timezone → approximate observer, used when GPS is declined or unavailable.
 const TZ: Record<string, [number, number, string]> = {
@@ -165,7 +165,7 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
     if (!ar) await arrive('Building your surroundings', `${obs.label.replace(/\s*\(.*\)$/, '')} in 3D, with the sky and clouds over it`);
     document.body.classList.add('preview');
     if (ar) document.body.classList.add('ar');
-    if (!shellReady) { shellReady = true; initShell({ obs, phone, startAR, data }); }
+    if (!shellReady) { shellReady = true; initShell({ obs, phone, startAR, data }); keepHome({ ...obs }); }
   };
   enter.textContent = phone ? 'Explore with camera' : 'Explore here';
   // Travel: straight in, with the destinations open (on a phone, on screen rather than over the camera)

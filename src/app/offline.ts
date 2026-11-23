@@ -132,3 +132,21 @@ export function wireSaveButton(b: HTMLButtonElement, place: () => { lat: number;
   addEventListener("online", show); addEventListener("offline", show);
   return show;
 }
+
+/**
+ * Your own area, kept for offline use without asking (about 10 MB, once): out of signal, in the mountains, Farside still
+ * opens on your surroundings rather than an empty plain. Only on a connection that isn't metered or slow, and only where
+ * nothing is saved yet.
+ */
+export function keepHome(here: { lat: number; lon: number; label: string; source?: string }) {
+  if (!navigator.onLine || !import.meta.env.PROD || here.source === "travel") return;
+  const c = (navigator as unknown as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  if (c?.saveData || (c?.effectiveType && c.effectiveType !== "4g")) return;
+  if (savedAt(here.lat, here.lon)) return;
+  setTimeout(() => {
+    if (!navigator.onLine || savedAt(here.lat, here.lon)) return;
+    savePlace(here.lat, here.lon, here.label.replace(/\s*\(.*\)$/, "")).then(
+      (p) => console.info(`[farside] your area is kept for offline use (${(p.bytes / 1e6).toFixed(0)} MB)`),
+      (e) => console.info("[farside] couldn't keep your area for offline use:", e?.message ?? e));
+  }, 30000); // after you have arrived and the view has loaded
+}

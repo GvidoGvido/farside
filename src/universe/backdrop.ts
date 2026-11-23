@@ -691,7 +691,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     scene.add(t.group); tiles = t;
   }
 
-  const wind = new THREE.Vector2(); let wantCov = COVER_BASE, weatherEased = false; const shapeWind = new THREE.Vector3();
+  const wind = new THREE.Vector2(); let wantCov = 0, weatherEased = false; const shapeWind = new THREE.Vector3();
   const sunE = new THREE.Vector3(), moonE = new THREE.Vector3(), rot = new THREE.Matrix4(), tmp = new THREE.Vector3();
   let exposure = 10, first = true, wasNight = false, k = 0;
   const prevQ = new THREE.Quaternion(), qInv = new THREE.Quaternion(), blurV = new THREE.Vector3();
@@ -748,7 +748,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     setWeather(w: Weather | null) {
       // no forecast: a light, ordinary sky, laid over the ground all the same (the renderer's defaults are at sea level)
-      if (!w) { wantCov = COVER_BASE; wx = CALM; layAt = NaN; layClouds(); return; }
+      // no forecast (offline with nothing saved, or the service down): no clouds rather than made-up ones
+      if (!w) { wantCov = 0; wx = CALM; layAt = NaN; layClouds(); return; }
       // one coverage for the renderer (it has only the one); each layer's own share comes from its weather exponent
       wantCov = Math.max(w.low, w.mid, w.high) >= 5 ? COVER_BASE : 0;
       if (!weatherIn) { weatherIn = true; clouds.coverage = wantCov; weatherEased = false; } // the first forecast: clouds as they are, not drifting in

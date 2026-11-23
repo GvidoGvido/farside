@@ -98,7 +98,8 @@ async function findPlace(name: string): Promise<{ lat: number; lon: number; labe
     try {
       const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(6000) });
       const hit = (await r.json()).results?.[0];
-      if (!hit) return null;
+      // not a town (a landmark, a street, an address: "Burj Khalifa", "Eiffel Tower"): OpenStreetMap's search instead
+      if (!hit) return await anyPlace(name);
       const label = [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(", ");
       // a town or city: land at its centre (GeoNames puts some far out: "Dubai" in the desert 20 km from downtown)
       const c = /^PPL/.test(hit.feature_code ?? "") && hit.feature_code !== "PPLX" ? await centreOf(hit.name, hit.latitude, hit.longitude) : null;
@@ -106,6 +107,16 @@ async function findPlace(name: string): Promise<{ lat: number; lon: number; labe
     } catch { /* timed out or failed: try once more */ }
   }
   return "unreachable"; // no answer at all: not the same as no such place
+}
+/** Any named thing on OpenStreetMap (Photon): landmarks, streets, addresses. */
+async function anyPlace(name: string): Promise<{ lat: number; lon: number; label: string } | null> {
+  try {
+    const r = await fetch(`https://photon.komoot.io/api/?limit=1&lang=en&q=${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(5000) });
+    const f = ((await r.json()).features ?? [])[0] as { geometry: { coordinates: [number, number] }; properties: Record<string, string | undefined> } | undefined;
+    if (!f) return null;
+    const p = f.properties, [lon, lat] = f.geometry.coordinates;
+    return { lat, lon, label: [p.name ?? name, p.city ?? p.state, p.countrycode].filter(Boolean).join(", ") };
+  } catch { return null; }
 }
 /** The centre of a named town near a point: OpenStreetMap's place node (Photon), if there is one within 30 km. */
 async function centreOf(name: string, lat: number, lon: number): Promise<{ lat: number; lon: number } | null> {
