@@ -95,18 +95,16 @@ button.pill[aria-expanded="true"] { background: var(--solid); color: var(--solid
 #tools button.on { background: rgba(var(--accent-rgb), .12); }
 #tools button.on svg { stroke: var(--accent); }
 
-#travel.sheet { width: min(380px, calc(100vw - 32px)); max-height: calc(100vh - 86px - var(--safe-t)); overflow-y: auto; padding: 14px; display: grid; gap: 2px; scrollbar-width: thin; }
-#travel .t-k { font-size: 13px; color: var(--faint); padding: 16px 10px 6px; }
-#travel .t-k:first-child { display: none; }
-#travel .t-search { display: flex; gap: 6px; padding: 5px; border-radius: 999px; background: var(--fill); border: 1px solid transparent; transition: border-color .15s; }
-#travel .t-search:focus-within { border-color: rgba(var(--accent-rgb), .5); }
-#travel .t-search input { flex: 1; min-width: 0; height: 40px; background: none; border: 0; padding: 0 12px; outline: none; font-size: 15px; }
-#travel .t-search input::placeholder { color: var(--faint); }
-#travel .t-search button { border: 0; border-radius: 999px; background: var(--solid); color: var(--solid-ink); font-size: 14px; font-weight: 500; padding: 0 18px; cursor: pointer; }
+/* where to go: a panel over the ask bar (the bar is the one place to ask, search and travel) */
+#travel { max-height: min(52vh, 460px); overflow-y: auto; padding: 10px 8px; display: grid; gap: 2px; border-radius: var(--r-l); background: var(--glass-2); border: 1px solid var(--hair); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: var(--shadow); animation: rise .25s cubic-bezier(.2, .8, .2, 1); scrollbar-width: thin; }
+#travel[hidden] { display: none !important; }
+#travel .t-k { font-size: 12.5px; color: var(--faint); padding: 12px 10px 4px; }
+#travel .t-k:last-child { padding-bottom: 2px; }
 #travel .t-msg:empty { display: none; }
-#travel .t-msg { font-size: 13px; color: var(--dim); padding: 8px 10px 0; }
+#travel .t-msg { font-size: 14px; color: var(--ink); padding: 8px 10px; }
+#travel .t-msg:not(:empty) ~ * { display: none; }
 #travel .t-list { display: grid; }
-#travel .t-list button { display: flex; align-items: baseline; gap: 12px; text-align: left; padding: 12px 10px; border: 0; border-top: 1px solid var(--hair); border-radius: 0; background: transparent; cursor: pointer; transition: background .12s; }
+#travel .t-list button { display: flex; align-items: baseline; gap: 12px; text-align: left; padding: 10px 10px; border: 0; border-top: 1px solid var(--hair); border-radius: 0; background: transparent; cursor: pointer; transition: background .12s; }
 #travel .t-list button:first-child { border-top: 0; }
 #travel .t-list button:hover { background: var(--fill); border-radius: 12px; }
 #travel .t-list button:hover + button { border-top-color: transparent; }
@@ -114,9 +112,17 @@ button.pill[aria-expanded="true"] { background: var(--solid); color: var(--solid
 #travel .t-list button small { font-size: 13px; color: var(--faint); white-space: nowrap; }
 #travel .t-list button::after { content: '›'; color: var(--faint); font-size: 17px; line-height: 1; }
 #travel .t-empty { font-size: 13px; color: var(--faint); padding: 4px 10px; }
+/* answers sit right over the bar they were asked in */
+#reply:empty { display: none; }
+#reply .card { max-height: min(50vh, 440px); overflow-y: auto; scrollbar-width: thin; }
+body:has(#travel:not([hidden])) .chips, body:has(#reply > *) .chips { display: none; }
 
 /* ---------------------------------------------------------------- dock: answer card + ask bar */
 .dock { position: fixed; left: 50%; bottom: calc(20px + var(--safe-b)); transform: translateX(-50%); width: min(640px, calc(100% - 32px)); flex-direction: column; gap: 12px; z-index: 4; }
+/* only what is drawn takes clicks: the gaps between the bar, the chips and the panels belong to the view (labels there were unclickable) */
+.dock { pointer-events: none; }
+.dock > *, .chips > * { pointer-events: auto; }
+.dock .chips { pointer-events: none; }
 .card { background: var(--glass-2); border: 1px solid var(--hair); border-radius: var(--r-l); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); padding: 20px 22px; box-shadow: var(--shadow); animation: rise .35s cubic-bezier(.2, .8, .2, 1); }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .card .q { color: var(--dim); font-size: 13.5px; margin-bottom: 10px; }

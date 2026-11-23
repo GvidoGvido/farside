@@ -27,7 +27,7 @@ export type Weather = { low: number; mid: number; high: number; lowBaseKm: numbe
 class Composite extends Effect {
   constructor() {
     super('FarsideComposite', /* glsl */ `
-      uniform float uNight, uGlow, uLights, uGroundY, uGroundK, uSkyK; uniform mat4 uInvProj, uCamWorld; uniform sampler2D uOverlay, uAlbedo, uNormal, uCity; uniform float uHasOverlay, uThrough;
+      uniform float uNight, uGlow, uLights, uGroundY, uGroundK, uSkyK; uniform mat4 uInvProj, uCamWorld; uniform sampler2D uOverlay, uAlbedo, uNormal, uCity; uniform float uHasOverlay, uThrough, uTwi; uniform vec3 uSun;
 
       void mainImage(const in vec4 c, const in vec2 uv, const in float depth, out vec4 o){
         vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, 1.0, 1.0); vec3 d = normalize((uCamWorld * vec4(v.xyz / v.w, 0.0)).xyz);
@@ -36,8 +36,19 @@ class Composite extends Effect {
         vec3 g = mix(c.rgb, mix(c.rgb, vec3(l) * vec3(0.62, 0.78, 1.08), 0.78), uNight);
         // how much light there is: the photographed ground and the physical sky each dimmed for the hour
         g *= ground > 0.5 ? uGroundK : uSkyK;
+        // twilight: the sky turns the clear blue of dusk, warm only towards the Sun low over the horizon (an overcast
+        // deck or a sky exposed up through twilight otherwise went mauve, maroon and brown)
+        if (ground < 0.5 && uTwi > 0.001) {
+          vec2 hz = normalize(d.xz + vec2(1e-5)), sz = normalize(uSun.xz + vec2(1e-5));
+          float toSun = pow(max(dot(hz, sz), 0.0), 3.0) * exp(-max(d.y, 0.0) * 7.0);
+          float up = clamp(d.y, 0.0, 1.0);
+          vec3 cool = mix(vec3(0.62, 0.74, 1.0), vec3(0.42, 0.55, 1.0), up) * l * 1.25;
+          vec3 warm = vec3(1.0, 0.66, 0.42) * l * 1.3;
+          g = mix(g, mix(cool, warm, toSun * 0.85), uTwi * 0.9);
+        }
+        // town light on the horizon: a pale, neutral haze (an orange-brown band read as a fault, not as light)
         float h = exp(-abs(d.y - 0.01) * 14.0) * (d.y > -0.01 ? 1.0 : 0.35);
-        g += uNight * uGlow * vec3(0.055, 0.028, 0.012) * h;
+        g += uNight * uGlow * vec3(0.022, 0.024, 0.03) * h;
         if (ground > 0.5 && uLights > 0.01) g += texture2D(uCity, uv).rgb * uLights;
         float cloud = uHasOverlay > 0.5 ? texture2D(uOverlay, uv).a : 0.0;
         // see-through: the clouds thin to a veil and the stars behind them shine at full strength
@@ -47,7 +58,7 @@ class Composite extends Effect {
       blendFunction: BlendFunction.SET, attributes: EffectAttribute.DEPTH,
       uniforms: new Map<string, THREE.Uniform>([['uNight', new THREE.Uniform(0)], ['uGlow', new THREE.Uniform(1)], ['uInvProj', new THREE.Uniform(new THREE.Matrix4())],
         ['uCamWorld', new THREE.Uniform(new THREE.Matrix4())], ['uOverlay', new THREE.Uniform(null)], ['uHasOverlay', new THREE.Uniform(0)],
-        ['uLights', new THREE.Uniform(0)], ['uGroundY', new THREE.Uniform(0)], ['uAlbedo', new THREE.Uniform(null)], ['uNormal', new THREE.Uniform(null)], ['uCity', new THREE.Uniform(null)], ['uThrough', new THREE.Uniform(0)], ['uGroundK', new THREE.Uniform(1)], ['uSkyK', new THREE.Uniform(1)]]),
+        ['uLights', new THREE.Uniform(0)], ['uGroundY', new THREE.Uniform(0)], ['uAlbedo', new THREE.Uniform(null)], ['uNormal', new THREE.Uniform(null)], ['uCity', new THREE.Uniform(null)], ['uThrough', new THREE.Uniform(0)], ['uGroundK', new THREE.Uniform(1)], ['uSkyK', new THREE.Uniform(1)], ['uTwi', new THREE.Uniform(0)], ['uSun', new THREE.Uniform(new THREE.Vector3(0, 1, 0))]]),
     });
   }
 }
@@ -465,6 +476,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     if (source !== 'google' && source !== 'hybrid') return;
     console.info(`[farside] Google 3D tiles unavailable (${why}); showing OpenStreetMap instead`);
     dropGoogle(); useOsm();
+    // the free world gets its own time to be built before you arrive
+    if (!shownHere) { placedAt = performance.now(); wholeHere = false; }
   }
 
   let placedAt = 0, weatherIn = false, wantShown = true, wholeHere = false, wholeAt = 0, shownHere = false, shownAt = 0;
@@ -506,10 +519,32 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   /** Many tiles wanted for one view (a city of towers): more than can load in reasonable time at full detail. */
   function denseCity() {
     const st = (tiles as unknown as { stats: Record<string, number> } | null)?.stats; if (!st) return false;
-    return (st.loaded ?? 0) + (st.queued ?? 0) + (st.downloading ?? 0) + (st.parsing ?? 0) > 450;
+    return (st.loaded ?? 0) + (st.queued ?? 0) + (st.downloading ?? 0) + (st.parsing ?? 0) > 1100; // all four ways round
+  }
+  // Unseen cameras facing the other three ways (right, behind, left): the tiles all around you load before you arrive,
+  // so turning round right after landing shows the place finished, not coarse shards sharpening. Kept a while after
+  // arrival (at lower detail) while the view ahead refines.
+  const roundCams = [1, 2, 3].map(() => new THREE.PerspectiveCamera(60, 1, 1, 1e5));
+  let roundOn: TilesRenderer | null = null, roundYaw = NaN, roundRes = 0;
+  type MultiCam = { setCamera(c: THREE.Camera): boolean; deleteCamera(c: THREE.Camera): boolean; setResolution(c: THREE.Camera, w: number, h: number): void };
+  function roundAbout(camQ: THREE.Quaternion) {
+    const want = !!tiles && !opts.phone && (!shownHere || performance.now() - shownAt < 30000);
+    if (roundOn && (!want || roundOn !== tiles)) { if (roundOn === tiles) for (const c of roundCams) (roundOn as unknown as MultiCam).deleteCamera(c); roundOn = null; }
+    if (!want || !tiles) return;
+    const mt = tiles as unknown as MultiCam;
+    if (!roundOn) { for (const c of roundCams) mt.setCamera(c); roundOn = tiles; roundRes = 0; }
+    if (Number.isNaN(roundYaw)) { fwdV.set(0, 0, -1).applyQuaternion(camQ); roundYaw = Math.atan2(-fwdV.x, -fwdV.z); }
+    renderer.getDrawingBufferSize(size);
+    const k = shownHere || (tiles as unknown as { errorTarget: number }).errorTarget >= 18 ? 0.5 : 1, w = Math.max(64, Math.round(size.x * k)), h = Math.max(64, Math.round(size.y * k));
+    roundCams.forEach((c, i) => {
+      c.fov = camera.fov; c.aspect = camera.aspect; c.near = camera.near; c.far = camera.far; c.updateProjectionMatrix();
+      c.position.copy(camAt); c.rotation.set(0, roundYaw + (i + 1) * Math.PI / 2, 0, 'YXZ'); c.updateMatrixWorld();
+      if (roundRes !== w) mt.setResolution(c, w, h);
+    });
+    roundRes = w;
   }
   function place(lat: number, lon: number) {
-    placedAt = performance.now(); weatherIn = false; datum = null; datumN = 0; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0);
+    placedAt = performance.now(); roundYaw = NaN; weatherIn = false; datum = null; datumN = 0; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0);
     const ecef = new Geodetic(radians(lon), radians(lat), 0).toECEF();
     const e = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
     Ellipsoid.WGS84.getEastNorthUpVectors(ecef, e, n, u);
@@ -570,11 +605,16 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     t.group.matrixAutoUpdate = false; t.group.matrix.copy(ecefToWorld); t.group.updateMatrixWorld(true);
     t.addEventListener('load-model', (ev: { scene: THREE.Object3D }) => { ev.scene.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && !m.geometry.attributes.normal) m.geometry.computeVertexNormals(); }); bindMap(ev.scene); });
     t.addEventListener('load-root-tileset', () => { ready = true; clearTimeout(googleTimer); });
-    let errN = 0;
+    let errN = 0, refusedN = 0;
     t.addEventListener('load-error', (ev: { error?: Error }) => {
       if (tiles !== t) return;
-      if (errN++ < 3) console.info(`[farside] tile failed: ${String(ev.error?.message ?? ev.error).slice(0, 140)}`);
+      const msg = String(ev.error?.message ?? ev.error);
+      if (errN++ < 3) console.info(`[farside] tile failed: ${msg.slice(0, 140)}`);
       if (!t.root) { fallBack('refused'); return; }
+      // Google turning tiles away (out of quota, key refused): holes would stay holes, so the free world takes over
+      if (/\b(401|403|429)\b/.test(msg) && ++refusedN >= 6) { fallBack(`tiles refused (${msg.slice(0, 40)})`); return; }
+      // every retry used and tiles still failing: the same
+      if (retries >= 30 && (t as unknown as { stats: { failed: number } }).stats.failed > 10) { fallBack('tiles keep failing'); return; }
       // a tile that failed to download (a dropped connection) would stay a black hole: try the failed ones again
       if (retries < 30) { clearTimeout(retryT); retryT = window.setTimeout(() => { if (tiles === t) { retries++; retryFailed(t); } }, 2000); }
     });
@@ -585,7 +625,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
 
   const wind = new THREE.Vector2(); let wantCov = 0.3; const shapeWind = new THREE.Vector3();
   const sunE = new THREE.Vector3(), moonE = new THREE.Vector3(), rot = new THREE.Matrix4(), tmp = new THREE.Vector3();
-  let exposure = 10, first = true, k = 0;
+  let exposure = 10, first = true, wasNight = false, k = 0;
   const prevQ = new THREE.Quaternion(), qInv = new THREE.Quaternion(), blurV = new THREE.Vector3();
   const size = new THREE.Vector2();
 
@@ -620,6 +660,12 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     get terrain() { return osm?.terrainDone && osm.ground !== null ? { heightAt: osm.heightAt, eyeY: datum !== null && ground !== null ? ground + eyeUp + eyeLift - datum : osm.ground + eyeUp + eyeLift, get key() { return `${at.lat},${at.lon},${Math.round(this.eyeY / 10)}`; } } : null; },
     get ground() { return ground; },
     place,
+    /** True when something of Google's world stands between your eye and a point `distM` away (horizon frame). */
+    blocks(d: THREE.Vector3, distM: number) {
+      if (!tiles || ground === null || loadedK < 0.5 || distM < 80) return false;
+      ray.set(eye(), d); ray.near = 0; ray.far = distM - 60;
+      const h = ray.intersectObject(tiles.group, true).length > 0; ray.far = Infinity; return h;
+    },
     /** True when a direction in the horizon frame is behind buildings, trees or hills. */
     occludes(d: THREE.Vector3) {
       if (loadedK < 0.5) return false;
@@ -653,15 +699,19 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       // the coarse view is shards (Zermatt), and there are few enough tiles to wait for the real one.
       if (!shownHere && tiles && !opts.phone && performance.now() - placedAt > 10000 && groundProgress() < 0.85 && denseCity() && (tiles as unknown as { errorTarget: number }).errorTarget < 18)
         (tiles as unknown as { errorTarget: number }).errorTarget = 18;
+      // Google answering but far too slowly to build the place (a throttled key, a congested route): the free world
+      // instead, while there is still time to build it before you arrive
+      if (!shownHere && (source === 'google' || source === 'hybrid') && performance.now() - placedAt > 24000 && groundProgress() < 0.2)
+        fallBack(`too slow: ${Math.round(groundProgress() * 100)}% after 24 s`);
       if (!shownHere && ground !== null && !wholeHere) {
         const gp = groundProgress(), el = performance.now() - placedAt;
-        // whole: everything in view loaded, or nearly so after a while; and never longer than 26 s, whatever has come by
+        // whole: everything in view loaded, or nearly so after a while; and never longer than 36 s, whatever has come by
         // then (on a slow connection the arrival screen lifted onto an empty, black world)
-        if (gp >= 0.97 || (gp >= 0.9 && el > 14000) || (gp >= 0.8 && el > 22000) || el > 26000) { wholeHere = true; wholeAt = performance.now(); }
+        if (gp >= 0.97 || (gp >= 0.93 && el > 18000) || (gp >= 0.85 && el > 28000) || el > 36000) { wholeHere = true; wholeAt = performance.now(); }
       }
       // shown once whole and, in a town Google has no 3D of, once its buildings are filled in (they rose out of the flat
       // ground seconds after you arrived): the check runs while the place is still unseen, for up to 6 s
-      const showable = wholeHere && (fill.state !== 'unknown' || !fillPending() || performance.now() - wholeAt > Math.min(6000, Math.max(0, 27000 - (wholeAt - placedAt))));
+      const showable = wholeHere && (fill.state !== 'unknown' || !fillPending() || performance.now() - wholeAt > Math.min(6000, Math.max(0, 38000 - (wholeAt - placedAt))));
       k += ((o.visible && showable ? 1 : 0) - k) * (showable ? 0.04 : 0.2);
       if (showable && k > 0.97 && !shownHere) {
         shownHere = true; shownAt = performance.now();
@@ -680,7 +730,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       clouds.coverage += ((o.clouds ? wantCov : 0) - clouds.coverage) * 0.05;
       clouds.localWeatherVelocity.copy(wind).multiplyScalar(Math.min(o.timeScale, 600));
       clouds.shapeVelocity.copy(shapeWind).multiplyScalar(Math.min(o.timeScale, 600));
-      cu.get('uThrough')!.value = o.seeThrough ? 1 : 0;
+
       camera.fov = o.fov; camera.aspect = o.aspect; camera.updateProjectionMatrix();
       // once you are there, a change of where you stand (a spot found inside a tower as detail came in) glides over
       // instead of jumping; while unseen, straight there
@@ -691,7 +741,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       getSunDirectionECEF(o.date, sunE); getMoonDirectionECEF(o.date, moonE);
       rot.extractRotation(ecefToWorld);
       const sunAlt = Math.asin(tmp.copy(sunE).applyMatrix4(rot).y) / DEG, moonAlt = Math.asin(tmp.copy(moonE).applyMatrix4(rot).y) / DEG;
-      const night = sunAlt < -7;
+      // the Moon takes over as the light only once the sky has faded out (at -7° the switch showed as a jump)
+      const night = sunAlt < -10;
       const key = night ? (moonAlt > 3 ? moonE : tmp.set(0, Math.sin(0.5), -Math.cos(0.5)).applyMatrix4(new THREE.Matrix4().extractRotation(worldToECEF))) : sunE;
       for (const m of [sky, aerial, clouds] as unknown as { sunDirection: THREE.Vector3 }[]) m.sunDirection.copy(key);
       // Light for the hour, the sky and the ground each exposed for it. The physical sky is exposed up through twilight
@@ -701,18 +752,24 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       // At night the physical sky is drawn with the Moon as its light: it fades out so the real night sky shows clean.
       const moonGain = moonAlt > 3 ? 0.035 + 0.11 * o.moonLit : 0.012;
       const ev = night ? 10 * moonGain : 10 * Math.pow(10, THREE.MathUtils.clamp(-sunAlt, 0, 7) * 0.3);
-      exposure += (ev - exposure) * (first ? 1 : 0.05); first = false;
+      // eased in stops (linear easing took seconds to come down from twilight's exposure to the Moon's: a pale flash),
+      // and straight to it when the light changes from the Sun to the Moon
+      if (first || night !== wasNight) exposure = ev; else exposure *= Math.pow(ev / exposure, 0.08);
+      first = false; wasNight = night;
       // the ground loses its light quickly once the Sun is down: most of it gone 4° below the horizon
-      const day = THREE.MathUtils.smoothstep(sunAlt, -8, 1);
+      const day = THREE.MathUtils.smoothstep(sunAlt, -9, 3);
       const groundNight = moonAlt > 3 ? 0.025 + 0.05 * o.moonLit : 0.018;
-      const groundK = groundNight + (1 - groundNight) * day * day;
-      const skyK = night ? 0.03 : 1 - 0.7 * THREE.MathUtils.smoothstep(-sunAlt, 4, 7);
+      const groundK = groundNight + (1 - groundNight) * Math.pow(day, 1.6);
+      const skyK = night ? 0.03 * THREE.MathUtils.smoothstep(-sunAlt, 10, 14) : 1 - 0.97 * THREE.MathUtils.smoothstep(-sunAlt, 3, 10); // the moonlit sky comes up from black, not in one step
       { const f = (window as unknown as { __bdForce?: { groundK?: number; skyK?: number } }).__bdForce;
         // the photo at ~2.6× sits in the tone curve's middle (at 10× it was in the shoulder: pale, washed, and it
         // hardly darkened when dimmed)
         gain.uniforms.get('uGain')!.value = (GROUND_EXPOSURE * (f?.groundK ?? groundK)) / exposure;
         cu.get('uGroundK')!.value = 1; cu.get('uSkyK')!.value = f?.skyK ?? skyK; }
-      cu.get('uNight')!.value = night ? 1 : THREE.MathUtils.smoothstep(-sunAlt, 2, 7) * 0.6; cu.get('uGlow')!.value = o.glow;
+      cu.get('uNight')!.value = THREE.MathUtils.smoothstep(-sunAlt, 2, 10); cu.get('uGlow')!.value = o.glow;
+      cu.get('uTwi')!.value = 1 - THREE.MathUtils.smoothstep(sunAlt, -1, 5); (cu.get('uSun')!.value as THREE.Vector3).copy(sunE).applyMatrix4(rot);
+      // the stars show through cloud at night by default (thinned to a veil; the see-through switch clears it entirely)
+      cu.get('uThrough')!.value = o.seeThrough ? 1 : 0.7 * THREE.MathUtils.smoothstep(-sunAlt, 6, 12);
       cu.get('uLights')!.value = THREE.MathUtils.smoothstep(-sunAlt, -1, 6) * (0.6 + 0.4 * o.glow); cu.get('uGroundY')!.value = ground ?? 0;
       cu.get('uInvProj')!.value.copy(camera.projectionMatrixInverse); cu.get('uCamWorld')!.value.copy(camera.matrixWorld);
       const ov = clouds.atmosphereOverlay; cu.get('uOverlay')!.value = ov?.map ?? null; cu.get('uHasOverlay')!.value = ov ? 1 : 0;
@@ -738,7 +795,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         // tower top around Times Square) cost a large share of a slow connection before you could arrive
         const downRes = steadyN >= 3 ? 160 : 384;
         if (downRes !== downResNow) { downResNow = downRes; (tiles as unknown as { setResolution(c: THREE.Camera, w: number, h: number): void }).setResolution(downCam, downRes, downRes); }
-        tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer); tiles.update();
+        tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer); roundAbout(o.camLocal); tiles.update();
         probeGround(); lookOpen(o.camLocal); scanSkyline(); cutNear(); checkFill();
         if (fill.state === 'filled' && osm) { osm.group.position.y = nearOffset; osm.group.traverse((o) => { if ((o as THREE.Mesh).isMesh) o.visible = o.name === 'osm-buildings'; }); }
         if (ready && ground !== null) loadedK = Math.min(1, loadedK + 0.02);

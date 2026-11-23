@@ -100,9 +100,18 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   const obs: Observer = guessObserver();
   meta.innerHTML = `observer <b id="obs" title="Change place">${obs.label}</b> · loading…`;
   // where you really are: a GPS fix (your coordinates) replaces any guess, a town you once typed included
-  gps().then((g) => { if (g) { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
+  // You land where the device says you are (a valley or a mountain hut included): Explore waits a few seconds for the
+  // fix; one that comes in later still moves you there, unless you have travelled somewhere since.
+  let entered = false, fixed = false;
+  const gpsP = gps().then((g) => {
+    fixed = true; if (!g) return;
+    const far = Math.hypot(g.lat - obs.lat, (g.lon - obs.lon) * Math.cos(g.lat * Math.PI / 180)) > 0.01; // ~1 km
+    if (entered && (obs.source === 'travel' || !far)) return;
+    Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label;
+    if (entered && far && !document.body.classList.contains('ar')) void arrive('Moving to where you are', 'Your position came in from the device: building your surroundings there', { minMs: 1200, at: { lat: g.lat, lon: g.lon } });
+  });
   // GPS if the browser allows it; otherwise your network's city; the timezone guess only as a last resort
-  if ((obs as { source?: string }).source !== 'saved') ipPlace().then((g) => { if (g && obs.source === 'timezone') { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
+  if ((obs as { source?: string }).source !== 'saved') ipPlace().then((g) => { if (g && obs.source === 'timezone' && !entered) { Object.assign(obs, g); const o = document.getElementById('obs'); if (o) o.textContent = g.label; } });
   document.addEventListener('click', (e) => { const el = (e.target as HTMLElement).closest('#obs') as HTMLElement | null; if (el) placeSearch(el, obs); });
   const tl = new THREE.TextureLoader();
   const T = (f: string) => new Promise<THREE.Texture>((res) => tl.load(`${import.meta.env.BASE_URL}tex/${f}`, (t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; res(t); }, undefined, () => res(new THREE.Texture())));
@@ -142,8 +151,15 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
     arOn = true; return true;
   };
   let shellReady = false;
+  const tIntro = $('travel-intro') as HTMLButtonElement;
   const open = async (ar: boolean) => {
     sfx.unlock();
+    if (!fixed) { // the position first: building the wrong town and then moving is slower than a moment's wait
+      for (const b of [enter, tIntro]) { b.disabled = true; } enter.textContent = 'Finding your position…';
+      await Promise.race([gpsP, new Promise((r) => setTimeout(r, 7000))]);
+      for (const b of [enter, tIntro]) { b.disabled = false; } enter.textContent = phone ? 'Explore with camera' : 'Explore here';
+    }
+    entered = true;
     if (ar && !(await startAR())) return;
     // on screen: wait for your surroundings to be built (tiles in view, the street found) before handing over
     if (!ar) await arrive('Building your surroundings', `${obs.label.replace(/\s*\(.*\)$/, '')} in 3D, with the sky and clouds over it`);
@@ -153,8 +169,8 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   };
   enter.textContent = phone ? 'Explore with camera' : 'Explore here';
   // Travel: straight in, with the destinations open (on a phone, on screen rather than over the camera)
-  const tIntro = $('travel-intro') as HTMLButtonElement; tIntro.disabled = false;
-  tIntro.onclick = async () => { await open(false); setTimeout(() => document.getElementById('travel-btn')?.click(), 300); };
+  tIntro.disabled = false;
+  tIntro.onclick = async () => { await open(false); setTimeout(() => document.getElementById('q')?.focus(), 300); /* where to go opens over the ask bar */ };
   ($('preview') as HTMLButtonElement).hidden = !phone;
   enter.onclick = () => open(phone);
   // phone: how strongly the sky is laid over the camera image (remembered)

@@ -13,6 +13,7 @@ import { getGenerativeModel, InferenceMode, ThinkingLevel, type AI, type Generat
 import { actionJsonSchema, actionSchema, guessAction, parseAction, type Action } from "./action";
 import { factsFor, skySnapshot, type Facts } from "../engine/facts";
 import type { Observer } from "../engine/sky";
+import { placeTz } from "../engine/place-tz";
 
 export type Source = "on_device" | "in_cloud" | "rules";
 export type Step = { source: Source; ms: number; error?: string };
@@ -161,7 +162,7 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
       observer: Observer,
       opts: { now?: Date; tz?: string; on?: GuideEvents; signal?: AbortSignal; context?: Record<string, unknown>; chat?: boolean } = {},
     ): Promise<Answer> {
-      const { now = new Date(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone, on = {} } = opts;
+      const { now = new Date(), tz = placeTz(observer.lat, observer.lon), on = {} } = opts;
       const t0 = performance.now();
       const local = await localReady();
       const path: Path = local ? "two_step" : "single_pass";

@@ -16,6 +16,7 @@ import { lead, sameName, wikiFor } from "./wiki";
 import { meansHere, travelRequest } from "./travel-intent";
 import { bodyOnHorizon, skyOver } from "./horizon";
 import type { Landmark } from "../universe/landmarks";
+import { placeTz } from "../engine/place-tz";
 
 type Guide = ReturnType<typeof createGuide>;
 export type Anchor = { x: number; y: number; r: number; ring: number };
@@ -98,7 +99,7 @@ const starColour = (t: number) => t > 25000 ? "blue" : t > 10000 ? "blue-white" 
 
 /** Builds a card's content (shown immediately), its branches, and the facts the AI will use. */
 export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "observer" | "tz" | "landmarks">): Card | null {
-  const obs = ctx.observer(), now = new Date(), tz = ctx.tz, lms = ctx.landmarks?.() ?? [], hm = (d: Date) => time(d, tz);
+  const obs = ctx.observer(), now = new Date(), tz = placeTz(obs.lat, obs.lon), lms = ctx.landmarks?.() ?? [], hm = (d: Date) => time(d, tz);
   const where = (alt: number, az: number) => (alt > 0 ? `${r1(alt)}° above ${compass(az)}` : `below the horizon (${compass(az)})`);
 
   if (t.kind === "candidate" && (SOLAR_SYSTEM as readonly string[]).includes(t.cand.name)) {

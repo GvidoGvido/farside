@@ -150,49 +150,48 @@ export function initShell(opts: ShellOptions) {
 
   // ---------------------------------------------------------------- layers sheet
   const sheet = $("tools"), lb = $("layers-btn");
-  const showSheet = (on: boolean) => { sheet.hidden = !on; lb.setAttribute("aria-expanded", String(on)); if (on) showTravel(false); };
+  const showSheet = (on: boolean) => { sheet.hidden = !on; lb.setAttribute("aria-expanded", String(on)); if (on) $("travel").hidden = true; };
   lb.onclick = () => showSheet(sheet.hidden);
   addEventListener("keydown", (e) => { if (e.key === "Escape") { showSheet(false); showTravel(false); } });
 
-  // ---------------------------------------------------------------- travel sheet: anywhere on Earth, or out to the planets
-  const tsheet = $("travel"), tb = $("travel-btn"), tmsg = $("travel-msg");
+  // ---------------------------------------------------------------- where to go: part of the ask bar, the one place
+  // for everything you say to Farside. Opened by focusing the bar while it is empty; typing a place name lands you there.
+  const tsheet = $("travel"), tmsg = $("travel-msg"), qIn = $<HTMLInputElement>("q");
   function showTravel(on: boolean) {
-    tsheet.hidden = !on; tb.setAttribute("aria-expanded", String(on));
-    if (!on) return;
+    if (tsheet.hidden === !on) return;
+    tsheet.hidden = !on;
+    if (!on) { tmsg.textContent = ""; return; }
     sheet.hidden = true; lb.setAttribute("aria-expanded", "false");
-    tmsg.textContent = ""; fillNear();
-    setTimeout(() => $<HTMLInputElement>("travel-q").focus(), 50);
+    fillNear();
   }
-  tb.onclick = () => showTravel(tsheet.hidden);
+  // (not over an answer you are reading: a follow-up question starts from the bar the same way)
+  qIn.addEventListener("focus", () => { if (!qIn.value.trim() && !$("reply").childElementCount) showTravel(true); });
+  qIn.addEventListener("input", () => { tmsg.textContent = ""; if (qIn.value.trim()) showTravel(false); else if (!$("reply").childElementCount) showTravel(true); });
+  qIn.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== qIn && !tsheet.matches(":hover") && !tmsg.textContent) showTravel(false); }, 180));
+  addEventListener("pointerdown", (e) => { if (!(e.target as HTMLElement).closest?.(".dock")) showTravel(false); }, true);
+  /** Says how a trip is going, in the panel over the bar. */
+  const travelSay = (m: string) => { tmsg.textContent = m; if (m) { tsheet.hidden = false; } };
+  (window as unknown as { __travelSay: typeof travelSay }).__travelSay = travelSay;
   const dest = (title: string, sub: string, go: () => void) => {
     const b = document.createElement("button"); b.type = "button"; b.innerHTML = "<span></span><small></small>";
     b.querySelector("span")!.textContent = title; b.querySelector("small")!.textContent = sub;
-    b.onclick = () => { showTravel(false); go(); }; return b;
+    b.onclick = () => { showTravel(false); qIn.blur(); go(); }; return b;
   };
   function fillUp() {
     const o = { lat: shellObs!.lat, lon: shellObs!.lon, elevationM: 0 }, now = new Date();
     const up = (["Moon", "Venus", "Mars", "Jupiter", "Saturn", "Mercury", "Sun"] as SolarSystemBody[])
       .map((b) => ({ b, p: position(b, now, o) })).filter((x) => x.p.altApparent > 0).sort((a, b) => a.p.mag - b.p.mag);
     $("travel-up").replaceChildren(...(up.length ? up.map(({ b, p }) => dest(b === "Moon" || b === "Sun" ? `The ${b}` : b, `${compass(p.az)}, ${Math.round(p.altApparent)}° up`, () => { void goTo(b); }))
-      : [Object.assign(document.createElement("span"), { className: "t-empty", textContent: "Nothing bright is up right now; type the Moon or a planet above" })]));
+      : [Object.assign(document.createElement("span"), { className: "t-empty", textContent: "Nothing bright is up right now; type the Moon or a planet below" })]));
   }
   function fillNear() {
     fillUp();
     const L = universe()?.landmarks ?? [];
-    const pick = [...L.filter((l) => l.kind === "peak" && l.elevation).sort((a, b) => (b.elevation ?? 0) - (a.elevation ?? 0)).slice(0, 5),
+    const pick = [...L.filter((l) => l.kind === "peak" && l.elevation).sort((a, b) => (b.elevation ?? 0) - (a.elevation ?? 0)).slice(0, 4),
       ...L.filter((l) => l.kind === "place" && l.sub !== "village").sort((a, b) => a.distM - b.distM).slice(0, 3)];
     if (!pick.length) return;
     $("travel-near").replaceChildren(...pick.map((l) => dest(l.name, `${l.kind === "peak" ? `${Math.round(l.elevation!).toLocaleString("en-US")} m · ` : ""}${(l.distM / 1000).toFixed(l.distM < 10000 ? 1 : 0)} km`, () => landAt(l.lat, l.lon, l.name))));
   }
-  $("travel").querySelector("form")!.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const q = $<HTMLInputElement>("travel-q"), text = q.value.trim(); if (!text) return;
-    tmsg.textContent = "Finding it…";
-    const did = await goTo(text.replace(/^(?:the|a|an)\s+/i, ""));
-    if (did === "unreachable") { tmsg.textContent = navigator.onLine ? "The place search isn't answering. Try again in a moment" : "Searching needs a connection"; return; }
-    if (!did) { tmsg.textContent = navigator.onLine ? `Couldn't find “${text}”` : "Searching needs a connection"; return; }
-    q.value = ""; showTravel(false);
-  });
   sheet.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => { if (b.dataset.id === "help" || b.dataset.id === "align") showSheet(false); }));
 
   // ---------------------------------------------------------------- AI status
@@ -226,7 +225,7 @@ export function initShell(opts: ShellOptions) {
   $("ask").addEventListener("submit", (e) => {
     e.preventDefault();
     const q = $<HTMLInputElement>("q");
-    ask(q.value, obs);
+    void ask(q.value, obs);
     q.value = "";
   });
   for (const q of ["What can I see tonight?", "Will it be clear tonight?", "Where is Jupiter?", "Take me to Zermatt"]) {
@@ -314,6 +313,7 @@ function card(question: string) {
     <div class="sources" hidden></div>`;
   el.querySelector(".q")!.textContent = question;
   el.querySelector<HTMLButtonElement>(".x")!.onclick = () => { el.remove(); document.body.classList.remove("asking"); };
+  el.classList.add("reply");
   const step = (s: string) => el.querySelector<HTMLElement>(`[data-s="${s}"]`)!;
   const set = (s: string, state: "active" | "done", what?: string, tag?: { text: string; cls: string }) => {
     const n = step(s);
@@ -351,6 +351,14 @@ function focusTarget(f: Facts): SolarSystemBody | null {
   return name && (SOLAR_SYSTEM as readonly string[]).includes(name) ? (name as SolarSystemBody) : null;
 }
 
+/** A short name rather than a question or a request ("Zermatt", "Mount Fuji", "Times Square, New York"). */
+function bareName(q: string): boolean {
+  const w = q.trim().split(/\s+/);
+  if (w.length > 5 || /[?]/.test(q)) return false;
+  return !/^(what|where|when|why|how|is|are|was|can|could|will|would|show|tell|which|who|does|do|did|explain|find|point|look|see|name|list|give|i|my|it|this|that|tonight|today|now|hi|hello|hey|thanks|thank)\b/i.test(q.trim())
+    && !/\b(tonight|visible|rise|rises|set|sets|brightest|planet|star|stars|constellation|galaxy|nebula|cloud|clouds|weather|clear|aurora|meteor|meteors|comet|iss|satellite)\b/i.test(q);
+}
+
 let busy = false;
 async function ask(question: string, obs: Obs) {
   question = question.trim();
@@ -358,12 +366,21 @@ async function ask(question: string, obs: Obs) {
   // a question about one thing ("where is Vega?", "tell me about the Pleiades", "take me to Mars" asked on screen):
   // the guide turns to it, opens it, and the answer continues in its panel, where you can keep talking about it
   const u0 = universe();
-  const named = u0?.annot.mentions(question).filter((m) => m.target.kind !== "cloud") ?? [];
+  // (a sky name inside a place's name doesn't count: "Furnace Creek" is not the constellation Furnace)
+  const bare = bareName(question);
+  const named = (u0?.annot.mentions(question).filter((m) => m.target.kind !== "cloud") ?? []).filter((m) => !bare || m.len >= question.length * 0.6);
   // "take me to Zermatt", "can you fly me to Mars?": go there (a place on Earth, on your horizon, or in the sky)
-  const dest = travelRequest(question);
+  // or just a place's name ("Zermatt", "Mount Fuji", "Times Square"): the bar is also where you travel from
+  const dest = travelRequest(question) ?? (bare && !named.length ? question.replace(/[.!]+$/, "") : null);
+  const say = (window as unknown as { __travelSay?: (m: string) => void }).__travelSay;
   if (dest && !meansHere(dest)) {
-    const did = await goTo(dest);
-    if (did && did !== "unreachable") { $("cards").replaceChildren(); document.body.classList.remove("asking"); return; }
+    $("reply").replaceChildren(); say?.(`Finding ${dest}…`);
+    const did = await goTo(dest.replace(/^(?:the|a|an)\s+/i, ""));
+    if (did && did !== "unreachable") { say?.(""); $("travel").hidden = true; $("cards").replaceChildren(); document.body.classList.remove("asking"); return; }
+    if (did === "unreachable") { say?.(navigator.onLine ? "The place search isn't answering. Try again in a moment" : "Searching for places needs a connection"); return; }
+    say?.("");
+    // not a place after all ("Andromeda", "aurora"): the guide takes it as a question
+    if (!travelRequest(question)) { /* fall through */ } else { say?.(`Couldn't find “${dest}”`); return; }
   }
   const nearRef = /\b(near|next to|beside|by|left of|right of|above|below)\b/i.test(question);
   if (u0 && named.length === 1 && !nearRef && !(mode === "space" && /\b(take me|fly|go to|travel|land)\b/i.test(question))) {
@@ -376,7 +393,7 @@ async function ask(question: string, obs: Obs) {
   document.body.classList.add("asking");
   const c = card(question);
   closeCard(); universe()?.closeObject(); // one panel on the left at a time
-  $("cards").replaceChildren(c.el);
+  $("reply").replaceChildren(c.el); $("travel").hidden = true;
   const observer = { lat: obs.lat, lon: obs.lon, elevationM: 0 };
   const t0 = performance.now();
   let tUnderstood = t0, tFacts = t0, target: SolarSystemBody | null = null, action: Action | null = null;

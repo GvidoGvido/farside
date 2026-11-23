@@ -33,6 +33,9 @@ export class Annotator {
   private blocked: { x0: number; y0: number; x1: number; y1: number }[] = [];
   /** True if a scene direction is hidden behind the land (trees, hills); labels behind it are not shown. */
   occludes?: (worldDir: THREE.Vector3) => boolean;
+  /** True if a place on the ground `distM` away (horizon-frame direction) is hidden behind nearer buildings. */
+  blocks?: (worldDir: THREE.Vector3, distM: number) => boolean;
+  private seen = new Map<string, { t: number; hid: boolean }>();
   /** Called when a label is clicked. */
   onPick?: (t: AnnotationTarget) => void;
 
@@ -157,8 +160,8 @@ export class Annotator {
 
   /** Peaks, towns and landmarks on your horizon (directions in the horizon frame), replaced when you move. */
   setLandmarks(list: { id: string; text: string; dir: THREE.Vector3; prio: number; target: AnnotationTarget }[]) {
-    this.items = this.items.filter((x) => x.kind !== 'landmark');
-    for (const l of list) this.items.push({ ...l, kind: 'landmark', mag: 0, local: true });
+    this.items = this.items.filter((x) => x.kind !== 'landmark'); this.seen.clear();
+    for (const l of list) this.items.push({ ...l, prio: l.prio + 1000, kind: 'landmark', mag: 0, local: true });
     this.items.sort((a, b) => b.prio - a.prio);
     this.names = null;
     const keep = new Set(list.map((l) => l.id));
@@ -187,6 +190,25 @@ export class Annotator {
   private last: { cam: THREE.PerspectiveCamera; skyM: THREE.Matrix4; localM?: THREE.Matrix4 } | null = null;
   private aimId: string | null = null;
   /** The place on your horizon the aim is on (it wins over the stars behind it), or null. */
+  private spots: { it: Item; x: number; y: number; x0: number; y0: number; x1: number; y1: number }[] = [];
+  /**
+   * What a click or tap at a screen point (CSS px) is on: a place on the ground first (its label, stem or the point
+   * itself; it stands in front of the sky), then a labelled thing in the sky, nearest first. Null when nothing is there.
+   */
+  at(px: number, py: number): AnnotationTarget | null {
+    let best: { t: AnnotationTarget; score: number } | null = null;
+    for (const s of this.spots) {
+      const lm = s.it.kind === 'landmark';
+      const onLabel = px > s.x0 - 4 && px < s.x1 + 4 && py > s.y0 - 4 && py < s.y1 + 4;
+      const onStem = lm && Math.abs(px - s.x) < 8 && py > s.y1 - 2 && py < s.y + 8;
+      const d = Math.hypot(px - s.x, py - s.y);
+      if (!onLabel && !onStem && d > (lm ? 26 : 16)) continue;
+      // the ground before the sky; within each, what the pointer is right on before what is merely near
+      const score = (lm ? 0 : 1000) + (onLabel || onStem ? 0 : 100) + d;
+      if (!best || score < best.score) best = { t: s.it.target, score };
+    }
+    return best?.t ?? null;
+  }
   aimed: AnnotationTarget | null = null;
   /** Where a target is on screen right now (CSS px), or null when it is behind you or off screen. */
   screenOf(t: AnnotationTarget): { x: number; y: number } | null {
@@ -214,9 +236,12 @@ export class Annotator {
     // everything the naked eye can see right now is named straight away; zooming in (or travelling) reveals what's
     // fainter and farther. `eyeLimit` is the faintest magnitude visible tonight (it drops in twilight and moonlight).
     const zoomGain = Math.max(0, Math.log2(70 / fov)) * 1.6;
-    const starLimit = THREE.MathUtils.clamp(eyeLimit + zoomGain, 1.5, 7);
-    const dsoLimit = THREE.MathUtils.clamp(eyeLimit + 0.5 + zoomGain * 1.4, 2, 11);
-    const showCon = fov > 12;
+    // at the opening zoom only the stars people know by name (to about magnitude 2.5: Dubhe, Vega, Polaris), not every
+    // named star the eye could find (Xuange, Taiyangshou and the like crowded the sky); zooming in names the rest
+    // in daylight no star is named (Antares and Capella were labelled on a blue sky); in twilight the first ones come
+    const starLimit = eyeLimit < 0.5 ? -9 : THREE.MathUtils.clamp(Math.min(eyeLimit, 2.4) + Math.max(0, zoomGain - 0.8) * 1.5, 1.2, 7); // the opening zoom gains nothing
+    const dsoLimit = eyeLimit < 3 ? -9 : THREE.MathUtils.clamp(Math.min(eyeLimit, 3.6) + 0.5 + Math.max(0, zoomGain - 0.8) * 1.8, 2, 11); // the showpieces first (M31, M42, M45)
+    const showCon = fov > 12 && eyeLimit >= 0.5; // no constellation names on a daylight sky
     // the app's own controls (app bar, answer card, ask bar, layers) count as occupied: no label goes under them
     if (++this.frame % 20 === 1) {
       this.blocked = [...document.querySelectorAll<HTMLElement>('#appbar > *, .dock > *, #tools:not([hidden]), #overlay-ctl, #obj-panel, #branches .br')]
@@ -227,8 +252,9 @@ export class Annotator {
     const hit = (x0: number, y0: number, x1: number, y1: number) => placed.some((r) => x0 < r.x1 && x1 > r.x0 && y0 < r.y1 && y1 > r.y0);
     const camPos = cam.getWorldPosition(new THREE.Vector3());
     const shown = new Set<string>();
+    const spots: { it: Item; x: number; y: number; x0: number; y0: number; x1: number; y1: number }[] = [];
     // the place your aim (the reticle, at the centre) is on: its label, its stem or the point itself
-    let aim: { it: Item; d: number } | null = null;
+    let aim: { it: Item; d: number } | null = null, checks = 0;
     for (const it of this.items) {
       if ((it.kind === 'star' || it.kind === 'planet') && it.mag > starLimit) continue;
       if (it.kind === 'dso' && it.mag > dsoLimit) continue;
@@ -238,6 +264,13 @@ export class Annotator {
       const lm = it.kind === 'landmark';
       if (!belowHorizon && d.y < (lm ? -0.35 : -0.005)) continue; // towns in the valley below you are still there
       if (!belowHorizon && !it.local && d.y < 0.35 && this.occludes?.(d)) continue;
+      // a name only where the thing can be seen (towns and hills behind Manhattan's towers were labelled on them): a church behind the block across the street went
+      // unlabelled on screen but its name floated on that block (checked a few at a time, remembered for a while)
+      if (lm && it.target.kind === 'landmark' && this.blocks) {
+        const lmk = it.target.lm, c = this.seen.get(it.id), now = performance.now();
+        if ((!c || now - c.t > 4000) && checks < 3) { checks++; const up = d.clone(); up.y += lmk.kind === 'landmark' ? 0.004 : 0.01; /* a summit's tagged height against coarse far tiles: some slack */ this.seen.set(it.id, { t: now, hid: this.blocks(up.normalize(), lmk.distM) }); }
+        const r = this.seen.get(it.id); if (!r || r.hid) continue; // not yet checked: not yet shown
+      }
       const p = d.clone().multiplyScalar(500).add(camPos).project(cam);
       if (p.z > 1 || p.x < -1.05 || p.x > 1.05 || p.y < -1.05 || p.y > 1.05) continue;
       const x = (p.x * 0.5 + 0.5) * W, y = (-p.y * 0.5 + 0.5) * H;
@@ -246,19 +279,22 @@ export class Annotator {
       // label sits to the right of the object (centred on constellations; above a peak or landmark, on a short stem)
       const ox = it.kind === 'con' || lm ? -n.w / 2 : 9, oy = lm ? -n.h - 10 : -n.h / 2;
       const x0 = x + ox - 2, y0 = y + oy - 1, x1 = x0 + n.w + 4, y1 = y0 + n.h + 2;
-      const big = it.kind === 'planet' || it.kind === 'moon' || it.kind === 'sun' || it.kind === 'cloud';
-      if (big ? this.blocked.some((r) => x0 < r.x1 && x1 > r.x0 && y0 < r.y1 && y1 > r.y0) : hit(x0, y0, x1, y1)) continue;
+      // wholly on screen (a label cut by the edge read as a wrong name: "nberg 69"), and never over another label:
+      // the places on the ground are laid first (they stand in front of the sky), then the sky by importance
+      if (x0 < 2 || x1 > W - 2 || y0 < 2 || y1 > H - 2) continue;
+      if (hit(x0, y0, x1, y1)) continue;
       placed.push({ x0, y0, x1, y1 });
       n.el.style.transform = `translate3d(${(x + ox).toFixed(1)}px, ${(y + oy).toFixed(1)}px, 0)`;
       // fade labels out near the horizon, where they'd sit on the ground
       n.el.style.opacity = lm ? '1' : String(THREE.MathUtils.clamp((d.y + 0.01) * 18, 0.25, 1));
-      shown.add(it.id);
+      shown.add(it.id); spots.push({ it, x, y, x0, y0, x1, y1 });
       if (lm) {
         const cx = W / 2, cy = H / 2;
         const onLabel = cx > x0 - 10 && cx < x1 + 10 && cy > y0 - 8 && cy < y + 10, dp = Math.hypot(cx - x, cy - y);
         if ((onLabel || dp < 28) && (!aim || dp < aim.d)) aim = { it, d: dp };
       }
     }
+    this.spots = spots;
     for (const [id, n] of this.pool) n.el.style.display = shown.has(id) ? '' : 'none';
     const aimId = aim?.it.id ?? null;
     if (aimId !== this.aimId) {

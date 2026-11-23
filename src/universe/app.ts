@@ -29,6 +29,7 @@ import { Hands as HandsFx } from './hands.js';
 import { meteors } from './meteors.js';
 import { isPhone, nudgeNorth, zoomOverlay } from './phone.js';
 import { nextPass, type Pass } from './passes.js';
+import { setPlaceTz } from '../engine/place-tz.js';
 import { buildTrails, LAPSE_HOURS, LAPSE_SECONDS } from './timelapse.js';
 import { narrator, helpCard, recordedScript, LINES, EXO_COUNT, EXO_DIST, exoDistId, facilityWords, exoClips, exoPieces } from './guide.js';
 import { STAR as STAR_FACTS } from './facts.js';
@@ -157,6 +158,7 @@ export class ParallaxSystem extends createSystem({}) {
     // the whole view smears as it turns (planets, Sun, stars and ground together); the backdrop's own blur stays off
     installMotionBlur(ctx.world.renderer, () => this.blurOn && !this.reduceMotion && !this.phone && !ctx.world.session);
     this.annot = new Annotator(data, this.sky);
+    this.annot.blocks = (w, m) => { if (!this.land.group.visible || !this.bd?.ready) return false; return this.bd.blocks(this.annotTmp.copy(w).transformDirection(this.annotInv), m); };
     this.annot.occludes = (w) => { if (!this.land.group.visible) return false; const d = this.annotTmp.copy(w).transformDirection(this.annotInv); return this.bd?.ready && this.bd.ground !== null ? this.bd.occludes(d) : this.land.occludes(d); };
     this.annot.onPick = (t: AnnotationTarget) => this.pick(t);
     // ambience
@@ -248,6 +250,21 @@ export class ParallaxSystem extends createSystem({}) {
   }
   /** Where the open object is drawn on screen: centre and radius in CSS px (Saturn's rings reach `ring` × r). */
   /** Opens a thing as if its label were clicked: stars, planets, the Moon and satellites also open in the universe. */
+  /** The sky object nearest a screen point (CSS px), within a degree or two, when the sky is visible there. */
+  private candidateAt(x: number, y: number): AnnotationTarget | null {
+    const cam = ctx.world.camera as THREE.PerspectiveCamera, camPos = cam.getWorldPosition(new THREE.Vector3());
+    const w = new THREE.Vector3((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1, 0.5).unproject(cam).sub(camPos).normalize();
+    if (this.groundOn && (w.y < -0.005 || (w.y < 0.35 && this.annot.occludes?.(w)))) return null; // the ground is in front
+    const v = w.clone().transformDirection(this.skyInv);
+    let best: Candidate | null = null, bestScore = Infinity;
+    for (const c of this.sky.cands) {
+      if (!c.visible) continue;
+      const ang = Math.acos(Math.min(1, c.dir.dot(v))) / DEG;
+      if (ang > (c.kind === 'dso' ? 2 : 1.6)) continue;
+      const score = ang / c.weight; if (score < bestScore) { bestScore = score; best = c; }
+    }
+    return best ? { kind: 'candidate', cand: best } : null;
+  }
   private pickedFromApp = false;
   pick(t: AnnotationTarget) {
     // the app opens the card itself; the universe only swells the object up (and doesn't announce it a second time)
@@ -403,6 +420,7 @@ export class ParallaxSystem extends createSystem({}) {
   /** Uses a forecast for the clouds, their labels and the guide (also a test hook). */
   useForecast(f: Forecast | null) {
     this.wx.setForecast(f, this.now()); this.cloudHour = -1; this.wxT = -99;
+    if (f?.timezone && f.timezone !== 'GMT') setPlaceTz(f.timezone, ctx.obs.lat, ctx.obs.lon);
     if (f) { const h = f.hours[0][hourAt(f, this.now()).i]; this.land.setGround(h.snowDepth ?? 0, h.t); this.visKm = (h.visibilityM || 30000) / 1000;
       this.bdWeather(this.now()); }
     else this.bd?.setWeather(null);
@@ -786,6 +804,14 @@ export class ParallaxSystem extends createSystem({}) {
         if (held && age > 0.7) { this.pendArt = null; this.travelToLock(); }
         else if (!held) { this.pendArt = null; if (age < 0.7 && this.lock) { this.lastToggle = this.t; this.openInspect(this.lock, d); } }
       }
+      // a click goes to what is under the pointer (a building's label in front of a star wins), not to the reticle
+      const at = this.clickQueued && this.clickAt && !art && this.unfold < 0.3 && !this.phone ? this.clickAt : null;
+      this.clickAt = null;
+      if (at) {
+        this.clickQueued = false;
+        const hit = this.annot.at(at.x, at.y) ?? this.candidateAt(at.x, at.y);
+        if (hit && this.t - this.lastToggle > 0.4) { this.lastToggle = this.t; sfx.tick(); if (hit.kind === 'candidate' && this.lock === hit.cand) this.openInspect(this.lock, d); else this.pick(hit); }
+      }
       if (art && this.longQueued) { this.longQueued = false; this.travelToLock(); }
       else if ((hands.pinchStart || this.clickQueued) && this.lock && this.t - this.lastToggle > 0.4) { this.lastToggle = this.t; this.openInspect(this.lock, d); }
       else if (this.clickQueued && this.annot.aimed && this.unfold < 0.3 && this.t - this.lastToggle > 0.4) { this.lastToggle = this.t; sfx.tick(); window.dispatchEvent(new CustomEvent('farside:inspect', { detail: this.annot.aimed })); }
@@ -845,6 +871,7 @@ export class ParallaxSystem extends createSystem({}) {
     let best: Candidate | null = null, bestScore = Infinity, curAngle = Infinity;
     for (const c of this.sky.cands) {
       if (!c.visible) continue;
+      if (c.kind === 'star' && this.unfold < 0.01 && this.sky.starMag[c.index] > this.eyeLimit) continue; // stars you can't see now (by day: none)
       const cos = this.unfold > 0.01 ? this.worldDir(c).dot(this.fwd) : c.dir.dot(view);
       if (cos < 0.996) continue; // ~5°
       if (this.groundOn && this.unfold < 0.5 && this.worldDir(c).y < -0.02) continue; // sky-only: nothing to pick under the floor
@@ -1232,10 +1259,12 @@ export class ParallaxSystem extends createSystem({}) {
     const ar = !!ctx.world.session || this.phone;
     this.mw.mat.uniforms.uHeadY.value = this.head.y; this.mw.mat.uniforms.uTime.value = t;
     // under the real sky, daylight and twilight wash out the Milky Way, the deep field and the motes (3D space keeps them)
-    const dark = ar || this.unfold > 0.3 ? 1 : THREE.MathUtils.smoothstep(-this.sunAltNow, 3, 15);
+    // (the Milky Way only in a properly dark sky: it showed through civil twilight)
+    const dark = ar || this.unfold > 0.3 ? 1 : THREE.MathUtils.smoothstep(-this.sunAltNow, 8, 18);
+    const under = this.unfold > 0.3 ? 1 : 0.8; // from the ground a little softer than out in space (it burnt out to white)
     this.dustFx.pts.visible = this.unfold > 0.3 || ar;
-    this.mw.mat.uniforms.uGain.value = (ar ? (this.deep ? 0.36 : 0.22) : (this.deep ? 0.78 : 0.56)) * (0.93 + 0.07 * Math.sin(t * 0.42)) * dark;
-    for (const [i, m] of this.mwVol.mats.entries()) { m.uniforms.uPx.value = ctx.px; m.uniforms.uHeadY.value = this.head.y; m.uniforms.uI.value = (i === 0 ? (ar ? 0.55 : 1) * (this.deep ? 1.3 : 1) : (ar ? 0 : 0.2)) * dark; } // no dark dust over a real room
+    this.mw.mat.uniforms.uGain.value = (ar ? (this.deep ? 0.36 : 0.22) : (this.deep ? 0.78 : 0.56) * under) * (0.93 + 0.07 * Math.sin(t * 0.42)) * dark;
+    for (const [i, m] of this.mwVol.mats.entries()) { m.uniforms.uPx.value = ctx.px; m.uniforms.uHeadY.value = this.head.y; m.uniforms.uI.value = (i === 0 ? (ar ? 0.55 : under) * (this.deep ? 1.3 : 1) : (ar ? 0 : 0.2)) * dark; } // no dark dust over a real room
     for (const [i, n] of this.neb.items.entries()) {
       const locked = this.lock?.kind === 'dso' && this.lock.index === i;
       const target = locked ? (this.inspect ? 0.6 : 1.1) : this.deep ? 0.7 : n.photo ? 0.42 : 0.32;
@@ -1844,7 +1873,7 @@ export class ParallaxSystem extends createSystem({}) {
     return { pinchStart: start && !(sl && sr), both: sl && sr, l, r, longPinch: long, tips, sl, sr };
   }
 
-  private mouseNdc: THREE.Vector2 | null = null; private nudged = false; private nudgeTold = false;
+  private mouseNdc: THREE.Vector2 | null = null; private clickAt: { x: number; y: number } | null = null; private nudged = false; private nudgeTold = false;
   private bindDesktop() {
     const el = ctx.world.renderer.domElement;
     let down: { x: number; y: number; yaw: number; pitch: number; t: number } | null = null;
@@ -1896,7 +1925,7 @@ export class ParallaxSystem extends createSystem({}) {
       if (dialDrag) { dialDrag = false; this.epoch.grabbed = false; down = null; el.style.cursor = 'grab'; return; }
       if (this.nudged) { this.nudged = false; down = null; if (!this.nudgeTold) { this.nudgeTold = true; this.flash('North nudged · line a bright star or the Moon up with the real one', 3200); } return; }
       if (ctx.world.session) { down = null; return; }
-      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < (e.pointerType === 'touch' ? 18 : 5)) { if (performance.now() - down.t > 900) this.longQueued = true; else this.clickQueued = true; }
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < (e.pointerType === 'touch' ? 18 : 5)) { if (performance.now() - down.t > 900) this.longQueued = true; else { this.clickQueued = true; this.clickAt = { x: e.clientX, y: e.clientY }; } }
       down = null;
     });
     el.addEventListener('wheel', (e) => { if (this.epoch.active) { this.epoch.pushU(-e.deltaY * 0.00035); return; } if (!this.inspect && this.unfold > 0.5) { this.uniScale = THREE.MathUtils.clamp(this.uniScale * (e.deltaY < 0 ? 1.08 : 0.93), 0.25, 8); return; } if (this.inspect) { this.inspect.zoom = THREE.MathUtils.clamp(this.inspect.zoom * (e.deltaY < 0 ? 1.08 : 0.93), 0.5, 2.4); this.zoomUsed(); } else { cam.fov = THREE.MathUtils.clamp(cam.fov * (e.deltaY < 0 ? 0.9 : 1.1), 12, 90); cam.updateProjectionMatrix(); } }, { passive: true });
