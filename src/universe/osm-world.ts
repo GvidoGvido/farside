@@ -69,7 +69,7 @@ export const ringArea = (r: { x: number; y: number }[]) => {
   return a / 2;
 };
 
-export type Building = { pts: { x: number; z: number }[]; top: number };
+export type Building = { pts: { x: number; z: number }[]; base: number; top: number };
 
 /**
  * The skyline from the eye: for each 1° of azimuth, the highest elevation angle (radians) of terrain or a building,
@@ -236,15 +236,23 @@ function levelMesh(L: Level, inner: Level | null, clip = 0) {
 
 const WALLS = [srgb(0.55, 0.51, 0.46), srgb(0.47, 0.45, 0.43), srgb(0.6, 0.55, 0.48), srgb(0.46, 0.39, 0.34), srgb(0.52, 0.47, 0.42)]; // plaster, render and brick, a shade under the photo ground so they sit in it
 const ROOFS = [srgb(0.36, 0.34, 0.33), srgb(0.5, 0.27, 0.2), srgb(0.3, 0.3, 0.32)];
+const PLASTER = srgb(0.62, 0.6, 0.56), wallFrom = new THREE.Color();
 const WHITE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); WHITE.needsUpdate = true;
 
-function buildingMesh(list: { pts: { x: number; z: number }[]; base: number; top: number }[]) {
+/** `roof`: the roof's colour where it is known (sampled from the aerial photo under it); walls are drawn from it too. */
+export function buildingMesh(list: { pts: { x: number; z: number }[]; base: number; top: number; roof?: THREE.Color | null }[]) {
   const pos: number[] = [], col: number[] = [];
   const push = (x: number, y: number, z: number, c: THREE.Color) => { pos.push(x, y, z); col.push(c.r, c.g, c.b); };
   const w = new THREE.Color(), rf = new THREE.Color();
   list.forEach((bl, bi) => {
-    const wall = WALLS[bi % WALLS.length], p = bl.pts;
-    const roof = rf.copy(ROOFS[(bi * 7) % ROOFS.length]).multiplyScalar(shade(0, 1, 0));
+    const p = bl.pts;
+    // from the photo: the roof as seen from above, the walls a paler, greyer render of it (facades are rarely the roof's
+    // colour, but a wall in the same family sits in the picture instead of standing out as a beige box)
+    // (a pale concrete roof lit by the photo's sun read as a white box: roofs capped a little under white, walls in shade)
+    const lum = bl.roof ? 0.2126 * bl.roof.r + 0.7152 * bl.roof.g + 0.0722 * bl.roof.b : 0;
+    const top = bl.roof ? rf.copy(bl.roof).multiplyScalar(lum > 0.3 ? 0.3 / lum : 1) : rf.copy(ROOFS[(bi * 7) % ROOFS.length]);
+    const wall = bl.roof ? wallFrom.copy(top).lerp(PLASTER, 0.35).multiplyScalar(0.78) : WALLS[bi % WALLS.length];
+    const roof = top.multiplyScalar(shade(0, 1, 0));
     for (let i = 0; i < p.length; i++) {
       const a = p[i], b = p[(i + 1) % p.length];
       // each wall shaded by the way it faces (either side: rings may wind either way)
@@ -337,7 +345,7 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
         const base = (min > 0 ? g0 + min : Math.min(lo, g0) - 1) - fall, top = g0 + height - fall;
         if (top <= base) continue;
         out.push({ pts, base, top });
-        buildings.push({ pts, top });
+        buildings.push({ pts, base, top });
       }
     }
     if (out.length) add(buildingMesh(out));

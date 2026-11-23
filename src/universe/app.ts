@@ -312,9 +312,12 @@ export class ParallaxSystem extends createSystem({}) {
   /** Forecast clouds: fetch (cached, refreshed every 30 min or when you move), follow the app's clock, light them. */
   private tickWeather(t: number, ar: boolean) {
     const pos = `${ctx.obs.lat.toFixed(2)},${ctx.obs.lon.toFixed(2)}`;
-    if ((t - this.wxFetchT > 1800 || pos !== this.wxPos) && t - this.wxFetchT > 20) {
+    // a new place is fetched at once (the last place's clouds were shown at the new one for up to 20 s), and an answer
+    // that comes back after you have moved on is dropped
+    if (pos !== this.wxPos || t - this.wxFetchT > 1800) {
       this.wxFetchT = t; this.wxPos = pos;
-      getForecast(ctx.obs.lat, ctx.obs.lon, { fallback: () => savedForecastNear(ctx.obs.lat, ctx.obs.lon) }).then((f) => this.useForecast(f));
+      const { lat, lon } = ctx.obs;
+      getForecast(lat, lon, { fallback: () => savedForecastNear(lat, lon) }).then((f) => { if (`${ctx.obs.lat.toFixed(2)},${ctx.obs.lon.toFixed(2)}` === pos) this.useForecast(f); });
     }
     const show = this.wxOn && !!this.wx.forecast && this.unfold < 0.3 && this.epoch.years === 0;
     this.wx.mesh.visible = show;

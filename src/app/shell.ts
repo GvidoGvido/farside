@@ -98,10 +98,27 @@ async function findPlace(name: string): Promise<{ lat: number; lon: number; labe
     try {
       const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(6000) });
       const hit = (await r.json()).results?.[0];
-      return hit ? { lat: hit.latitude, lon: hit.longitude, label: [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(", ") } : null;
+      if (!hit) return null;
+      const label = [hit.name, hit.admin1, hit.country_code].filter(Boolean).join(", ");
+      // a town or city: land at its centre (GeoNames puts some far out: "Dubai" in the desert 20 km from downtown)
+      const c = /^PPL/.test(hit.feature_code ?? "") && hit.feature_code !== "PPLX" ? await centreOf(hit.name, hit.latitude, hit.longitude) : null;
+      return { lat: c?.lat ?? hit.latitude, lon: c?.lon ?? hit.longitude, label };
     } catch { /* timed out or failed: try once more */ }
   }
   return "unreachable"; // no answer at all: not the same as no such place
+}
+/** The centre of a named town near a point: OpenStreetMap's place node (Photon), if there is one within 30 km. */
+async function centreOf(name: string, lat: number, lon: number): Promise<{ lat: number; lon: number } | null> {
+  try {
+    const r = await fetch(`https://photon.komoot.io/api/?limit=5&osm_tag=place&lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}&q=${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(3000) });
+    const fs = ((await r.json()).features ?? []) as { geometry: { coordinates: [number, number] }; properties: { osm_value?: string } }[];
+    for (const f of fs) {
+      if (!/^(city|town|village|hamlet|suburb|borough|quarter|neighbourhood)$/.test(f.properties.osm_value ?? "")) continue;
+      const [x, y] = f.geometry.coordinates, km = Math.hypot(y - lat, (x - lon) * Math.cos((lat * Math.PI) / 180)) * 111;
+      if (km < 30) return { lat: y, lon: x };
+    }
+  } catch { /* no answer: GeoNames' point will do */ }
+  return null;
 }
 function homeBtn() {
   let b = document.getElementById("home-btn") as HTMLButtonElement | null;

@@ -58,7 +58,7 @@ describe("osm world: skyline", () => {
   it("raises the skyline behind a building, across the bins its walls span", () => {
     const flat = () => 0;
     // a 40 m tall block 100 m to the north, 60 m wide
-    const sky = skylineFrom(flat, 2, [{ pts: [{ x: -30, z: -100 }, { x: 30, z: -100 }, { x: 30, z: -110 }, { x: -30, z: -110 }], top: 40 }], 1000);
+    const sky = skylineFrom(flat, 2, [{ pts: [{ x: -30, z: -100 }, { x: 30, z: -100 }, { x: 30, z: -110 }, { x: -30, z: -110 }], base: 0, top: 40 }], 1000);
     expect(sky[0]).toBeGreaterThan(18 * DEG); expect(sky[359]).toBeGreaterThan(18 * DEG); expect(sky[10]).toBeGreaterThan(18 * DEG);
     expect(sky[180]).toBeLessThan(0);
   });
