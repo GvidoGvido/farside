@@ -8,6 +8,7 @@
 // atmosphere, clouds, contact shadow and night lights work on them unchanged.
 import * as THREE from 'three';
 import Pbf from 'pbf';
+import { overtureProps, overtureTile } from './overture';
 import { VectorTile } from '@mapbox/vector-tile';
 
 const R = 6371008.8, DEG = Math.PI / 180;
@@ -69,7 +70,7 @@ export const ringArea = (r: { x: number; y: number }[]) => {
   return a / 2;
 };
 
-export type Building = { pts: { x: number; z: number }[]; base: number; top: number };
+export type Building = { pts: { x: number; z: number }[]; base: number; top: number; roofC?: THREE.Color; wallC?: THREE.Color };
 
 /**
  * The skyline from the eye: for each 1° of azimuth, the highest elevation angle (radians) of terrain or a building,
@@ -240,18 +241,21 @@ const PLASTER = srgb(0.62, 0.6, 0.56), wallFrom = new THREE.Color();
 const WHITE = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); WHITE.needsUpdate = true;
 
 /** `roof`: the roof's colour where it is known (sampled from the aerial photo under it); walls are drawn from it too. */
-export function buildingMesh(list: { pts: { x: number; z: number }[]; base: number; top: number; roof?: THREE.Color | null }[]) {
-  const pos: number[] = [], col: number[] = [];
-  const push = (x: number, y: number, z: number, c: THREE.Color) => { pos.push(x, y, z); col.push(c.r, c.g, c.b); };
+export function buildingMesh(list: { pts: { x: number; z: number }[]; base: number; top: number; roof?: THREE.Color | null; roofC?: THREE.Color; wallC?: THREE.Color }[]) {
+  const pos: number[] = [], col: number[] = [], bt: number[] = [];
+  let curB = 0, curT = 0; // uv = (foot, roof) heights: the facade shader lays storeys and the parapet from them
+  const push = (x: number, y: number, z: number, c: THREE.Color) => { pos.push(x, y, z); col.push(c.r, c.g, c.b); bt.push(curB, curT); };
   const w = new THREE.Color(), rf = new THREE.Color();
   list.forEach((bl, bi) => {
-    const p = bl.pts;
+    const p = bl.pts; curB = bl.base; curT = bl.top;
     // from the photo: the roof as seen from above, the walls a paler, greyer render of it (facades are rarely the roof's
     // colour, but a wall in the same family sits in the picture instead of standing out as a beige box)
     // (a pale concrete roof lit by the photo's sun read as a white box: roofs capped a little under white, walls in shade)
-    const lum = bl.roof ? 0.2126 * bl.roof.r + 0.7152 * bl.roof.g + 0.0722 * bl.roof.b : 0;
-    const top = bl.roof ? rf.copy(bl.roof).multiplyScalar(lum > 0.3 ? 0.3 / lum : 1) : rf.copy(ROOFS[(bi * 7) % ROOFS.length]);
-    const wall = bl.roof ? wallFrom.copy(top).lerp(PLASTER, 0.35).multiplyScalar(0.78) : WALLS[bi % WALLS.length];
+    // (the photo first; then the colours mapped for it, where someone recorded them; then a plausible plaster)
+    const known = bl.roof ?? bl.roofC ?? null;
+    const lum = known ? 0.2126 * known.r + 0.7152 * known.g + 0.0722 * known.b : 0;
+    const top = known ? rf.copy(known).multiplyScalar(lum > 0.3 ? 0.3 / lum : 1) : rf.copy(ROOFS[(bi * 7) % ROOFS.length]);
+    const wall = bl.wallC ? wallFrom.copy(bl.wallC).multiplyScalar(0.85) : known ? wallFrom.copy(top).lerp(PLASTER, 0.35).multiplyScalar(0.78) : WALLS[bi % WALLS.length];
     const roof = top.multiplyScalar(shade(0, 1, 0));
     for (let i = 0; i < p.length; i++) {
       const a = p[i], b = p[(i + 1) % p.length];
@@ -266,6 +270,7 @@ export function buildingMesh(list: { pts: { x: number; z: number }[]; base: numb
   });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(bt, 2));
   g.computeVertexNormals();
   const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
   m.userData.cityMap = WHITE; m.frustumCulled = false; m.name = 'osm-buildings';
@@ -284,6 +289,7 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
   const ac = new AbortController();
   const levels: Level[] = [];
   const buildings: Building[] = [];
+  const sources = new Set<string>();
   let ready = false, failed = false, version = 0, total = 0, done = 0, disposed = false, terrainDone = false;
   const tick = (t: number, d: number) => { total += t; done += d; };
   const add = (m: THREE.Mesh) => { if (disposed) return; group.add(m); opts.onMesh?.(m); version++; };
@@ -315,8 +321,13 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
       while (next < list.length && !disposed) {
         const { x, y } = list[next++];
         try {
-          const r = await fetch(tpl.replace('{z}', String(BUILD_Z)).replace('{x}', String(x)).replace('{y}', String(y)), { signal: ac.signal });
-          if (r.ok) addTile(x, y, new VectorTile(new Pbf(new Uint8Array(await r.arrayBuffer()))));
+          // Overture's merged buildings first (more of them, and better heights); OpenStreetMap's own when it can't be had
+          const ov = await overtureTile(x, y, BUILD_Z, ac.signal);
+          if (ov) { addTile(x, y, ov, true); sources.add('overture'); }
+          else {
+            const r = await fetch(tpl.replace('{z}', String(BUILD_Z)).replace('{x}', String(x)).replace('{y}', String(y)), { signal: ac.signal });
+            if (r.ok) addTile(x, y, new VectorTile(new Pbf(new Uint8Array(await r.arrayBuffer()))));
+          }
         } catch { /* a missing tile leaves a gap */ }
         tick(0, 1);
       }
@@ -324,12 +335,23 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
     await Promise.all([worker(), worker(), worker(), worker()]);
   }
 
-  function addTile(tx: number, ty: number, vt: VectorTile) {
-    const layer = vt.layers.building; if (!layer) return;
-    const E = layer.extent, out: { pts: { x: number; z: number }[]; base: number; top: number }[] = [];
-    for (let i = 0; i < layer.length; i++) {
-      const f = layer.feature(i); if (f.type !== 3 || f.properties.hide_3d) continue;
-      const { height, min } = buildingHeights(f.properties);
+  function addTile(tx: number, ty: number, vt: VectorTile, overture = false) {
+    // Overture: whole buildings, except those drawn as their parts (a tower's setbacks), and the parts themselves
+    const feats: { f: ReturnType<VectorTile['layers'][string]['feature']>; E: number }[] = [];
+    for (const name of overture ? ['building', 'building_part'] : ['building']) {
+      const L = vt.layers[name]; if (!L) continue;
+      for (let i = 0; i < L.length; i++) {
+        const f = L.feature(i), p = f.properties;
+        if (f.type !== 3 || p.hide_3d || p.is_underground === true || (name === 'building' && p.has_parts === true)) continue;
+        feats.push({ f, E: L.extent });
+      }
+    }
+    if (!feats.length) return;
+    const out: Building[] = [];
+    for (const { f, E } of feats) {
+      const ov = overture ? overtureProps(f.properties) : null;
+      const { height, min } = ov ?? buildingHeights(f.properties);
+      const roofC = ov?.roof ? new THREE.Color(ov.roof) : undefined, wallC = ov?.wall ? new THREE.Color(ov.wall) : undefined;
       const rings = f.loadGeometry(), outer = Math.sign(ringArea(rings[0] ?? []));
       for (const ring of rings) {
         if (Math.sign(ringArea(ring)) !== outer) continue; // holes (courtyards) are filled in: only exterior rings
@@ -344,8 +366,8 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
         const fall = drop(Math.hypot(cx, cz));
         const base = (min > 0 ? g0 + min : Math.min(lo, g0) - 1) - fall, top = g0 + height - fall;
         if (top <= base) continue;
-        out.push({ pts, base, top });
-        buildings.push({ pts, base, top });
+        out.push({ pts, base, top, roofC, wallC });
+        buildings.push({ pts, base, top, roofC, wallC });
       }
     }
     if (out.length) add(buildingMesh(out));
@@ -367,7 +389,7 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
 
   return {
     group,
-    attribution: ATTRIBUTION,
+    get attribution() { return sources.has('overture') ? `${ATTRIBUTION} · buildings: Overture Maps` : ATTRIBUTION; },
     get ready() { return ready; },
     /** Every ring of terrain heights is in (out to 160 km). */
     get terrainDone() { return terrainDone; },

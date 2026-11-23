@@ -16,7 +16,9 @@ import { Ellipsoid, Geodetic, STBNLoader, DataTextureLoader, parseUint8Array, ra
 import { TilesRenderer } from '3d-tiles-renderer';
 import { GoogleCloudAuthPlugin, GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { buildingMesh, osmWorld, type OsmWorld } from './osm-world';
+import { buildingMesh, drop, osmWorld, type OsmWorld } from './osm-world';
+import { FACADE_GLSL, facadeMaterial } from './facade';
+import { loadTrees, treeMeshes } from './trees';
 
 const DEG = Math.PI / 180, BINS = 360;
 const base = (p: string) => `${import.meta.env.BASE_URL}${p}`;
@@ -203,10 +205,12 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   // scatter of lit windows on walls; added in the final pass
   const cityRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
   const cityMat = new THREE.ShaderMaterial({
-    uniforms: { map: { value: null as THREE.Texture | null }, uGroundY: { value: 0 }, uDark: { value: 0 }, uCam: { value: new THREE.Vector3() } },
-    vertexShader: 'varying vec3 vW; varying vec2 vUv; void main(){ vUv = uv; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
+    uniforms: { map: { value: null as THREE.Texture | null }, uGroundY: { value: 0 }, uDark: { value: 0 }, uCam: { value: new THREE.Vector3() }, uFacade: { value: 0 }, uModelY: { value: 0 } },
+    // (trees are instanced: each drawn where it stands, not all at the mesh's origin)
+    vertexShader: 'varying vec3 vW; varying vec2 vUv;\nvoid main(){ vUv = uv; vec4 p = vec4(position, 1.0);\n#ifdef USE_INSTANCING\np = instanceMatrix * p;\n#endif\nvec4 w = modelMatrix * p; vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: /* glsl */ `
-      uniform sampler2D map; uniform float uGroundY, uDark; uniform vec3 uCam; varying vec3 vW; varying vec2 vUv;
+      uniform sampler2D map; uniform float uGroundY, uDark, uFacade, uModelY; uniform vec3 uCam; varying vec3 vW; varying vec2 vUv;
+      ${FACADE_GLSL}
       float hash3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
       void main(){
         if (uDark > 0.5) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; } // bare ground: hides lights behind it, adds none
@@ -220,6 +224,13 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         float inWin = step(0.38, f.y) * step(f.y, 0.72) * step(0.35, max(f.x, f.z)) * step(min(f.x, f.z), 0.65);
         float veg = smoothstep(0.0, 0.05, alb.g - max(alb.r, alb.b)) + smoothstep(0.12, 0.05, dot(alb, vec3(0.33)));
         float lit = step(0.87, hash3(floor(cell))) * inWin * wall * step(2.5, hgt) * step(hgt, 80.0) * (1.0 - clamp(veg, 0.0, 1.0));
+        // the drawn buildings: their own window layout, about one in four lit (tall towers too)
+        // (towers lit in runs of four bays along a floor, an office at a time, and fewer of them: one by one, a speckle)
+        if (uFacade > 0.5) {
+          vec3 fc; float fw = facadeWin(vW, n, vUv.x + uModelY, vUv.y + uModelY, fc), tall = step(40.0, vUv.y - vUv.x);
+          vec3 run = vec3(floor(fc.x / mix(1.0, 4.0, tall)), fc.y, fc.z);
+          lit = step(mix(0.74, 0.85, tall), fsHash(run + 3.0)) * fw * wall; cell = run;
+        }
         // street light falls in pools under lamps about 30 m apart, on paving (grey, not green), not over the whole ground
         // (lighting every level surface relit the entire ground pale at dusk and night)
         vec2 lc = floor(vW.xz / 30.0); float pool = 0.0;
@@ -241,9 +252,49 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     mesh.onBeforeRender = (_r, _s, _c, _g, mat) => {
       if (mat !== cityMat) return;
       cityMat.uniforms.map.value = (mesh.userData.cityMap as THREE.Texture | undefined) ?? (mesh.material as THREE.MeshBasicMaterial).map ?? null;
-      cityMat.uniforms.uDark.value = mesh.userData.dark ? 1 : 0; cityMat.uniformsNeedUpdate = true;
+      cityMat.uniforms.uDark.value = mesh.userData.dark ? 1 : 0; cityMat.uniforms.uFacade.value = mesh.userData.facade ? 1 : 0;
+      cityMat.uniforms.uModelY.value = mesh.matrixWorld.elements[13]; cityMat.uniformsNeedUpdate = true;
     };
   });
+
+  /** What a ray meets in the world you see: Google's tiles and the buildings drawn where Google has none (you stand
+   *  beside those, look past them, and their roofs count as what is under you, just as Google's own). */
+  function hitAll(r: THREE.Raycaster) { return fillMesh ? r.intersectObjects([tiles!.group, fillMesh], true) : r.intersectObject(tiles!.group, true); }
+  // Roofs from Google's photo: its tiles rendered straight down over the buildings around you (1.2 km square, ~0.6 m a
+  // pixel), the drawn buildings and the sky hidden; the facade material shows each roof's own patch of it.
+  const ROOF_R = 600, roofBox = new THREE.Vector3(0, 0, ROOF_R);
+  const roofRT = new THREE.WebGLRenderTarget(2048, 2048, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+  roofRT.texture.colorSpace = THREE.SRGBColorSpace;
+  const roofCam = new THREE.OrthographicCamera(-ROOF_R, ROOF_R, ROOF_R, -ROOF_R, 1, 30000); roofCam.up.set(0, 0, -1);
+  const fillMat = facadeMaterial({ map: roofRT.texture, box: roofBox }), osmMat = facadeMaterial({ map: null, box: roofBox });
+  let roofShotAt = 0, roofShots = 0;
+  function shootRoofs() {
+    if (!tiles || !fillMesh) return;
+    roofShotAt = performance.now(); roofShots++;
+    const g = ground ?? 0;
+    roofCam.position.set(roofBox.x, g + 8000, roofBox.y); roofCam.lookAt(roofBox.x, g, roofBox.y); roofCam.updateMatrixWorld(); roofCam.updateProjectionMatrix();
+    const vis = [skyMesh.visible, fillMesh.visible, osm?.group.visible ?? false, treeGrp?.visible ?? false];
+    skyMesh.visible = false; fillMesh.visible = false; if (osm) osm.group.visible = false; if (treeGrp) treeGrp.visible = false;
+    const prev = { t: renderer.getRenderTarget(), tm: renderer.toneMapping, c: renderer.getClearColor(new THREE.Color()), a: renderer.getClearAlpha(), xr: renderer.xr.enabled };
+    renderer.xr.enabled = false; renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setRenderTarget(roofRT); renderer.setClearColor(0x6e6c68, 1); renderer.clear(); renderer.render(scene, roofCam);
+    renderer.setRenderTarget(prev.t); renderer.toneMapping = prev.tm; renderer.setClearColor(prev.c, prev.a); renderer.xr.enabled = prev.xr;
+    skyMesh.visible = vis[0]; fillMesh.visible = vis[1]; if (osm) osm.group.visible = vis[2]; if (treeGrp) treeGrp.visible = vis[3];
+  }
+  // Trees where Farside draws the buildings (Google's 3D has its own): planted once per place, within 500 m
+  let treeGrp: THREE.Group | null = null, treesFor = '';
+  function plantTrees() {
+    const key = `${at.lat},${at.lon}`, o = osm; if (treesFor === key || !o) return; treesFor = key;
+    loadTrees(at.lat, at.lon, 500).then((list) => {
+      if (osm !== o || !list.length) return;
+      const g = treeMeshes(list, (x, z) => { const h = o.heightAt(x, z); return h === null ? null : h - drop(Math.hypot(x, z)); });
+      g.position.y = source === 'hybrid' ? nearOffset : 0; bindMap(g); scene.add(g); treeGrp = g;
+      console.info(`[farside] ${list.length} trees planted from OpenStreetMap (via Overture)`);
+    });
+  }
+  function dropTrees() { if (treeGrp) { scene.remove(treeGrp); treeGrp.traverse((m) => (m as THREE.Mesh).geometry?.dispose()); treeGrp = null; } treesFor = ''; }
+  /** The free world's own buildings (offline, or where Google can't be had): the same facades, roofs from their colours. */
+  const osmMesh = (m: THREE.Mesh) => { if (m.name === 'osm-buildings') { m.material = osmMat; m.userData.facade = true; } bindMap(m); };
 
   // ground and skyline
   let ground: number | null = null, steadyN = 0, probeN = 0, eyeUp = 0, eyeLift = 0, datum: number | null = null, datumN = 0;
@@ -266,7 +317,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       const r = i === 0 ? 0 : [40, 90, 150][(i - 1) % 3], a = (i / 24) * Math.PI * 2 * 2.618;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       ray.set(new THREE.Vector3(x, 9500, z), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
-      const hs = ray.intersectObject(tiles.group, true);
+      const hs = hitAll(ray);
       if (hs.length) pts.push({ x, z, y: hs[hs.length - 1].point.y, top: hs[0].point.y });
     }
     if (pts.length < 5) return;
@@ -316,7 +367,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     let here = pts.find((p) => p.x === eyeXZ.x && p.z === eyeXZ.y);
     if (!here && (eyeXZ.x || eyeXZ.y)) { // a spot further out, chosen earlier: still open?
       ray.set(new THREE.Vector3(eyeXZ.x, 9500, eyeXZ.y), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
-      const hs = ray.intersectObject(tiles.group, true);
+      const hs = hitAll(ray);
       if (hs.length) here = { x: eyeXZ.x, z: eyeXZ.y, y: hs[hs.length - 1].point.y, top: hs[0].point.y };
     }
     // chosen again now and then while the place is built (a tower that loaded later is seen then); once you are in, only
@@ -335,7 +386,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         for (let i = 0; i < 12 && !tall; i++) {
           const r = i % 2 ? 80 : 45, a = (i / 12) * Math.PI * 2;
           ray.set(new THREE.Vector3(c.x + Math.cos(a) * r, 9500, c.z + Math.sin(a) * r), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
-          const h = ray.intersectObject(tiles!.group, true)[0]; if (h && h.point.y > ground! + 25) tall = true;
+          const h = hitAll(ray)[0]; if (h && h.point.y > ground! + 25) tall = true;
         }
         tallMemo.set(key, tall); return tall;
       };
@@ -345,7 +396,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         for (const r of [8, 16, 28]) for (let i = 0; i < 8; i++) {
           const a = (i / 8) * Math.PI * 2;
           ray.set(new THREE.Vector3(c.x + Math.cos(a) * r, 9500, c.z + Math.sin(a) * r), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
-          const h = ray.intersectObject(tiles!.group, true)[0]; if (h && h.point.y > ground! + 15) return r;
+          const h = hitAll(ray)[0]; if (h && h.point.y > ground! + 15) return r;
         }
         return 40;
       };
@@ -365,7 +416,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         for (let i = 0; i < 24; i++) {
           const r = i % 2 ? 300 : 220, a = (i / 24) * Math.PI * 2, x = Math.cos(a) * r, z = Math.sin(a) * r;
           ray.set(new THREE.Vector3(x, 9500, z), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
-          const hs = ray.intersectObject(tiles.group, true);
+          const hs = hitAll(ray);
           if (hs.length) far.push({ x, z, y: hs[hs.length - 1].point.y, top: hs[0].point.y });
         }
         all = [...pts, ...far]; c = pick();
@@ -373,7 +424,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       if (c) eyeXZ.set(c.x, c.z);
     }
     ray.set(new THREE.Vector3(eyeXZ.x, 9500, eyeXZ.y), new THREE.Vector3(0, -1, 0)); ray.near = 0; ray.far = 11000;
-    const top = ray.intersectObject(tiles.group, true)[0]?.point.y;
+    const top = hitAll(ray)[0]?.point.y;
     const eyeY = ground + eyeUp;
     eyeLift = top !== undefined && top > eyeY - 1 ? top + 3 - eyeY : 0;
   }
@@ -388,7 +439,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     if (shownHere || wholeHere || steadyN < 3 || ground === null || !tiles || performance.now() - facedAt < 1000) return;
     facedAt = performance.now();
     const e = eye();
-    const free = (d: THREE.Vector3) => { ray.set(e, d); ray.near = 0; ray.far = 400; const h = ray.intersectObject(tiles!.group, true)[0]; return h ? h.distance : 400; };
+    const free = (d: THREE.Vector3) => { ray.set(e, d); ray.near = 0; ray.far = 400; const h = hitAll(ray)[0]; return h ? h.distance : 400; };
     fwdV.set(0, 0, -1).applyQuaternion(camQ); fwdV.y = 0; if (fwdV.lengthSq() < 1e-6) return; fwdV.normalize();
     const ahead = free(fwdV);
     if (ahead >= 120) return;
@@ -406,7 +457,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       const b = scanBin = (scanBin + 7) % BINS, az = (b + 0.5) * DEG;
       let lo = -2 * DEG, hi = 40 * DEG;
       // in the hybrid Google's near tiles are hidden, so they don't count: only what lies beyond the near radius
-      const hits = (el: number) => { const d = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)); ray.set(eye(), d); ray.near = nearShown() ? NEAR_M : 0; ray.far = 6000; const h = ray.intersectObject(tiles!.group, true).length > 0; ray.near = 0; return h; };
+      const hits = (el: number) => { const d = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)); ray.set(eye(), d); ray.near = nearShown() ? NEAR_M : 0; ray.far = 6000; const h = hitAll(ray).length > 0; ray.near = 0; return h; };
       if (!hits(lo)) { skyline[b] = -1; continue; }
       for (let i = 0; i < 9; i++) { const m = (lo + hi) / 2; if (hits(m)) lo = m; else hi = m; }
       skyline[b] = lo;
@@ -430,16 +481,16 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       c.visible = Math.hypot(s.center.x, s.center.z) + s.radius > NEAR_M + 60;
     }
   }
-  function dropOsm() { if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; } oSky.fill(-1); skyEye = NaN; skyVer = -1; dropFill(); }
+  function dropOsm() { dropTrees(); if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; } oSky.fill(-1); skyEye = NaN; skyVer = -1; dropFill(); }
   // Where Google has no 3D model (most small towns: satellite imagery draped on the terrain, buildings melted flat), the
   // OpenStreetMap buildings stand on Google's ground instead. Decided building by building: a free building is drawn
   // only where Google's own surface is flat at its footprint. (Decided once for the whole place, a misjudged sample
   // filled grey blocks in among Google's own towers at Times Square.) Where most buildings already stand in Google's
   // world, none are added: it has the place in 3D, and the odd flat spot is a park or a tile still refining.
   let fill: { state: 'unknown' | 'covered' | 'filled'; t: number; why?: string } = { state: 'unknown', t: 0 };
-  let roofs: Record<number, THREE.Color | null> = {}, riseK: number[] = [], chk: { flat: boolean | null; t: number }[] = [], order: number[] = [], orderN = -1, fillMesh: THREE.Mesh | null = null, fillKey = '';
+  let roofs: Record<number, THREE.Color | null> = {}, riseK: number[] = [], chk: { flat: boolean | null; t: number }[] = [], order: number[] = [], orderN = -1, fillMesh: THREE.Group | null = null, fillKey = '';
   function dropFill() {
-    if (fillMesh) { scene.remove(fillMesh); fillMesh.geometry.dispose(); (fillMesh.material as THREE.Material).dispose(); fillMesh = null; }
+    if (fillMesh) { scene.remove(fillMesh); fillMesh.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); fillMesh = null; }
     chk = []; riseK = []; roofs = {}; order = []; orderN = -1; fillKey = ''; fill = { state: 'unknown', t: 0 };
   }
   const dropCheckCam = () => { /* the cameras all round load every way now (roundAbout) */ };
@@ -521,12 +572,28 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     // 3D centre, flat outskirts): building by building
     const show = has3d > 0.6 ? [] : has3d < 0.4 ? order.filter((i) => fill.state === 'unknown' || chk[i].flat !== null) : order.filter((i) => chk[i].flat === true);
     fill.state = show.length ? 'filled' : 'covered';
+    if (has3d < 0.4 && show.length) plantTrees();
     const key = show.join(',');
     if (key === fillKey) return;
     fillKey = key;
-    if (fillMesh) { scene.remove(fillMesh); fillMesh.geometry.dispose(); (fillMesh.material as THREE.Material).dispose(); fillMesh = null; }
+    if (fillMesh) { scene.remove(fillMesh); fillMesh.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); fillMesh = null; }
     if (!show.length) return;
-    const fm = buildingMesh(show.map((i) => { if (!(i in roofs)) { const b = B[i]; let cx = 0, cz = 0; for (const p of b.pts) { cx += p.x / b.pts.length; cz += p.z / b.pts.length; } roofs[i] = photoAt(cx, cz); } return { ...B[i], roof: roofs[i] }; })); fm.position.y = nearOffset; bindMap(fm); scene.add(fm); fillMesh = fm;
+    // in 120 m blocks: a ray tests only the blocks it passes (one mesh of thousands of buildings cost every ground probe)
+    const cells = new Map<string, typeof B>();
+    for (const i of show) {
+      const b = B[i]; let cx = 0, cz = 0; for (const p of b.pts) { cx += p.x / b.pts.length; cz += p.z / b.pts.length; }
+      if (!(i in roofs)) roofs[i] = photoAt(cx, cz);
+      const key = `${Math.floor(cx / 120)},${Math.floor(cz / 120)}`;
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key)!.push({ ...b, roof: roofs[i] } as (typeof B)[number]);
+    }
+    const fm = new THREE.Group(); fm.name = 'fill-buildings'; fm.position.y = nearOffset;
+    for (const list of cells.values()) {
+      const m = buildingMesh(list) as unknown as THREE.Mesh; (m.material as THREE.Material).dispose(); m.material = fillMat; m.userData.facade = true;
+      m.frustumCulled = true; m.geometry.computeBoundingSphere(); fm.add(m);
+    }
+    bindMap(fm); scene.add(fm); fillMesh = fm;
+    fm.updateMatrixWorld(); shootRoofs();
     console.info(`[farside] ${show.length} OpenStreetMap buildings where Google's ground is flat (${stand} of ${decided} stand in Google's world)`);
   }
   function dropGoogle() {
@@ -536,7 +603,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   function useOsm() {
     dropOsm();
     source = 'osm'; failed = false; ready = false; loadedK = 0; ground = null; skyline.fill(-1); nearOffset = 0;
-    osm = osmWorld(at.lat, at.lon, { onMesh: bindMap });
+    osm = osmWorld(at.lat, at.lon, { onMesh: osmMesh });
     scene.add(osm.group);
   }
   /** Google's tiles can't be had (refused, out of credit, or no answer in time): the free world everywhere instead. */
@@ -627,7 +694,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     if (world === 'osm' || !opts.mapsKey || !navigator.onLine) { useOsm(); return; }
     source = world === 'google' ? 'google' : 'hybrid';
     if (source === 'hybrid') {
-      osm = osmWorld(lat, lon, { nearOnly: NEAR_M, onMesh: bindMap });
+      osm = osmWorld(lat, lon, { nearOnly: NEAR_M, onMesh: osmMesh });
       osm.group.visible = false; // never drawn in the hybrid: its terrain is only measured
     }
     const t = new TilesRenderer(); let retries = 0, retryT = 0;
@@ -731,13 +798,14 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     get terrain() { return osm?.terrainDone && osm.ground !== null ? { heightAt: osm.heightAt, eyeY: datum !== null && ground !== null ? ground + eyeUp + eyeLift - datum : osm.ground + eyeUp + eyeLift, get key() { return `${at.lat},${at.lon},${Math.round(this.eyeY / 10)}`; } } : null; },
     get ground() { return ground; },
     place,
+    get osmBuildings() { return osm?.buildings.length ?? 0; },
     /** Test hook: the fill check's numbers for the nearest buildings. */
     fillProbe(n = 8) { if (!tiles || !osm) return null; return order.slice(0, n).map((i) => { const b = osm!.buildings[i]; let cx = 0, cz = 0; for (const p of b.pts) { cx += p.x / b.pts.length; cz += p.z / b.pts.length; } return { i, at: [Math.round(cx), Math.round(cz)], h: Math.round(b.top - b.base), rise: googleRise(b), top: surfAt(cx, cz), flat: chk[i]?.flat }; }); },
     /** True when something of Google's world stands between your eye and a point `distM` away (horizon frame). */
     blocks(d: THREE.Vector3, distM: number) {
       if (!tiles || ground === null || loadedK < 0.5 || distM < 80) return false;
       ray.set(eye(), d); ray.near = 0; ray.far = distM - 60;
-      const h = ray.intersectObject(tiles.group, true).length > 0; ray.far = Infinity; return h;
+      const h = hitAll(ray).length > 0; ray.far = Infinity; return h;
     },
     /** True when a direction in the horizon frame is behind buildings, trees or hills. */
     occludes(d: THREE.Vector3) {
@@ -877,6 +945,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         tiles.setCamera(camera); tiles.setResolutionFromRenderer(camera, renderer); roundAbout(o.camLocal); tiles.update();
         probeGround(); lookOpen(o.camLocal); scanSkyline(); cutNear(); checkFill();
         if (fillMesh) fillMesh.position.y = nearOffset;
+        if (treeGrp) treeGrp.position.y = nearOffset;
+        // the roof photo again as the detail comes in (every few seconds for half a minute after arriving)
+        if (fillMesh && performance.now() - roofShotAt > 4000 && (!shownHere || performance.now() - shownAt < 30000 || roofShots < 3)) shootRoofs();
         if (ready && ground !== null) loadedK = Math.min(1, loadedK + 0.02);
         if (performance.now() - creditT > 1000) {
           creditT = performance.now();
@@ -889,6 +960,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       } else if (osm) {
         if (osm.failed) failed = true;
         if (osm.ready) {
+          plantTrees();
           ground = osm.ground; ready = true;
           // the skyline is worked out from the terrain and buildings directly (no ray casts), again when the eye
           // moves or new buildings arrive
