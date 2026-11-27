@@ -323,6 +323,32 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     });
   }
   function dropTrees() { if (treeGrp) { scene.remove(treeGrp); treeGrp.traverse((m) => (m as THREE.Mesh).geometry?.dispose()); treeGrp = null; } treesFor = ''; }
+  let spotVer = -1, spotAt = 0;
+  /** The nearest point within 90 m that is at least 12 m from every building (or the roomiest one there is). */
+  function osmSpot(o: OsmWorld) {
+    const near = o.buildings.filter((b) => b.pts.some((p) => Math.hypot(p.x, p.z) < 160));
+    if (!near.length) { eyeXZ.set(0, 0); return; }
+    const inside = (ring: { x: number; z: number }[], x: number, z: number) => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const a = ring[i], b = ring[j]; if ((a.z > z) !== (b.z > z) && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) c = !c; } return c; };
+    const segD = (x: number, z: number, a: { x: number; z: number }, b: { x: number; z: number }) => { const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L)); return Math.hypot(x - a.x - t * dx, z - a.z - t * dz); };
+    const room = (x: number, z: number) => {
+      let m = 40;
+      for (const b of near) {
+        if (inside(b.pts, x, z)) return -1;
+        for (let i = 0; i < b.pts.length; i++) m = Math.min(m, segD(x, z, b.pts[i], b.pts[(i + 1) % b.pts.length]));
+      }
+      return m;
+    };
+    const h0 = o.heightAt(0, 0);
+    let best = { x: 0, z: 0, r: room(0, 0) };
+    if (best.r >= 12) { eyeXZ.set(0, 0); return; }
+    for (let r = 6; r <= 90 && best.r < 12; r += 6) for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, x = Math.cos(a) * r, z = Math.sin(a) * r, h = o.heightAt(x, z);
+      if (h !== null && h < -1) continue; // not out on the water
+      if (h !== null && h0 !== null && Math.abs(h - h0) > 15) continue; // not up the hillside (the view went into the slope)
+      const m = room(x, z); if (m > best.r) best = { x, z, r: m };
+    }
+    eyeXZ.set(best.x, best.z);
+  }
   /** The free world's own buildings (offline, or where Google can't be had): the same facades, roofs from their colours. */
   const osmMesh = (m: THREE.Mesh) => { if (m.name === 'osm-buildings') { m.material = osmMat; m.userData.facade = true; } bindMap(m); };
 
@@ -749,7 +775,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     roundRes = w;
   }
   function place(lat: number, lon: number) {
-    placedAt = performance.now(); roundYaw = NaN; weatherIn = false; datum = null; datumN = 0; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0); pickedXZ.set(0, 0); settledFor.set(NaN, NaN);
+    placedAt = performance.now(); roundYaw = NaN; weatherIn = false; datum = null; datumN = 0; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0); pickedXZ.set(0, 0); spotVer = -1; settledFor.set(NaN, NaN);
     const ecef = new Geodetic(radians(lon), radians(lat), 0).toECEF();
     const e = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
     Ellipsoid.WGS84.getEastNorthUpVectors(ecef, e, n, u);
@@ -1036,7 +1062,11 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         if (osm.failed) failed = true;
         if (osm.ready) {
           plantTrees();
-          ground = osm.ground; ready = true;
+          // where you stand in the free world: open ground near the point, clear of the buildings (it stood you inside
+          // a Midtown tower, and on a roof in Venice); looked for again as more buildings arrive, until you are there
+          if (!shownHere && osm.version !== spotVer && (performance.now() - spotAt > 1500 || osm.progress >= 1)) { spotVer = osm.version; spotAt = performance.now(); osmSpot(osm); }
+          const gh = osm.heightAt(eyeXZ.x, eyeXZ.y);
+          ground = gh === null ? osm.ground : Math.max(gh, 0); ready = true;
           // the skyline is worked out from the terrain and buildings directly (no ray casts), again when the eye
           // moves or new buildings arrive
           const ey = (ground ?? 0) + eyeUp;

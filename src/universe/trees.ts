@@ -40,7 +40,7 @@ export async function loadTrees(lat0: number, lon0: number, half: number, signal
           let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
           for (const p of ring) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.z); z1 = Math.max(z1, p.z); }
           x0 = Math.max(x0, -half); x1 = Math.min(x1, half); z0 = Math.max(z0, -half); z1 = Math.min(z1, half);
-          for (let x = x0; x < x1; x += 8) for (let z = z0; z < z1; z += 8) {
+          for (let x = x0; x < x1; x += 11) for (let z = z0; z < z1; z += 11) {
             const jx = x + (hash(x, z) - 0.5) * 6, jz = z + (hash(z, x) - 0.5) * 6;
             if (inside(ring, jx, jz)) add(jx, jz, 1.15);
           }
@@ -75,7 +75,7 @@ export function treeMeshes(list: Tree[], groundAt: (x: number, z: number) => num
   let n = 0;
   for (const t of list) {
     const g = groundAt(t.x, t.z); if (g === null) continue;
-    const h = 7 * t.s, trunkH = h * 0.38, cr = h * 0.33;
+    const h = 7 * t.s, trunkH = h * 0.42, cr = h * 0.27;
     m.compose(new THREE.Vector3(t.x, g, t.z), q, new THREE.Vector3(1, trunkH, 1).multiply(new THREE.Vector3(t.s, 1, t.s))); trunks.setMatrixAt(n, m);
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(t.x, t.z) * 6.28);
     m.compose(new THREE.Vector3(t.x, g + trunkH + cr * 0.75, t.z), q, new THREE.Vector3(cr, cr * 1.15, cr)); crowns.setMatrixAt(n, m);
