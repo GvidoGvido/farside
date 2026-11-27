@@ -30,11 +30,15 @@ export const FACADE_GLSL = /* glsl */ `
 
 export function facadeMaterial(roof: { map: THREE.Texture | null; box: THREE.Vector3 }) {
   const m = new THREE.ShaderMaterial({
-    uniforms: { uRoof: { value: roof.map }, uRoofOn: { value: roof.map ? 1 : 0 }, uBox: { value: roof.box } },
+    uniforms: { uRoof: { value: roof.map }, uRoofOn: { value: roof.map ? 1 : 0 }, uBox: { value: roof.box }, uGrow: { value: 0 } },
     vertexColors: true, side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
-      varying vec3 vW, vN, vC; varying vec2 vBT;
-      void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vC = color;
+      varying vec3 vW, vN, vC; varying vec2 vBT; uniform float uGrow;
+      void main(){ vec3 p = position;
+        // as the mask of Google's 3D Maps (uGrow 1): roofs raised a quarter of their height and 8 m more, so Google's own taller
+        // buildings are never cut off by the sky drawn over them
+        if (uGrow > 0.0 && p.y > uv.x + 0.5) p.y += uGrow * ((uv.y - uv.x) * 0.25 + 8.0);
+        vec4 w = modelMatrix * vec4(p, 1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vC = color;
         vBT = uv + vec2(modelMatrix[3][1]); gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
       uniform sampler2D uRoof; uniform float uRoofOn; uniform vec3 uBox; varying vec3 vW, vN, vC; varying vec2 vBT;

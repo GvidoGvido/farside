@@ -156,7 +156,7 @@ export class ParallaxSystem extends createSystem({}) {
     this.sky = buildSky(data, tex, px);
     world.scene.add(this.sky.sky, this.sky.local, this.hud, this.dock, this.epoch.hud);
     // the whole view smears as it turns (planets, Sun, stars and ground together); the backdrop's own blur stays off
-    installMotionBlur(ctx.world.renderer, () => this.blurOn && !this.reduceMotion && !this.phone && !ctx.world.session);
+    installMotionBlur(ctx.world.renderer, () => this.blurOn && !this.reduceMotion && !this.phone && !ctx.world.session && !this.bd?.photoReal);
     this.annot = new Annotator(data, this.sky);
     this.annot.blocks = (w, m) => { if (!this.land.group.visible || !this.bd?.ready) return false; return this.bd.blocks(this.annotTmp.copy(w).transformDirection(this.annotInv), m); };
     this.annot.occludes = (w) => { if (!this.land.group.visible) return false; const d = this.annotTmp.copy(w).transformDirection(this.annotInv); return this.bd?.ready && this.bd.ground !== null ? this.bd.occludes(d) : this.land.occludes(d); };
@@ -329,7 +329,7 @@ export class ParallaxSystem extends createSystem({}) {
   }
   /** Named peaks, towns and landmarks around you (all of them, seen or not); the seen ones are labelled. */
   landmarks: Landmark[] = [];
-  private lmKey = ''; private lmBusy = false;
+  private lmKey = ''; private lmBusy = false; private photoWas = false;
   private tickLandmarks() {
     const tr = this.bd?.terrain; if (!tr || this.lmBusy || tr.key === this.lmKey) return;
     this.lmBusy = true; const key = tr.key, from = this.earthAt;
@@ -364,6 +364,8 @@ export class ParallaxSystem extends createSystem({}) {
     const cam = ctx.world.camera as THREE.PerspectiveCamera;
     const visible = !this.phone && this.groundOn && this.unfold < 0.3 && this.epoch.years === 0;
     const camLocal = this.sky.local.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(cam.getWorldQuaternion(new THREE.Quaternion()));
+    // Google's 3D Maps behind the canvas: no solid background in front of it
+    { const pr = this.bd.photoReal; if (pr !== this.photoWas && !ctx.world.session && !this.phone) { this.photoWas = pr; ctx.world.scene.background = pr ? null : new THREE.Color(0x030406); } }
     this.bd.update({ blur: false, visible, camLocal, fov: cam.fov, aspect: cam.aspect, date: this.now(), moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), up: this.ascentM, timeScale: this.lapse ? (LAPSE_HOURS * 3600) / LAPSE_SECONDS : 1, seeThrough: this.seeThrough, clouds: this.wxOn });
     // arriving facing a wall: turned down the open street before the place is shown (not on a phone or in a headset,
     // where the view is where you really look)
