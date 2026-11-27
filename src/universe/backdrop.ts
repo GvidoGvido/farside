@@ -754,7 +754,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   /** Google's tiles can't be had (refused, out of credit, or no answer in time): the free world everywhere instead. */
   // Google's raw tiles refused (an EEA-billed project): its 3D Maps viewer instead, for the rest of the session; the free
   // world is drawn unseen as the mask of where the ground is (and is what you see if the viewer can't be had either)
-  let g3d: Google3D | null = null, tilesRefused = false, g3dBlur = 0;
+  let g3d: Google3D | null = null, tilesRefused = false, g3dBlur = 0, sweepI = -1, sweepAt = 0, sweepH0 = 0, sweepDone = 0;
+  const SWEEP_N = 8;
   const photo = () => !!g3d && g3d.ok && source === 'osm' && !opts.phone;
   function fallBack(why: string) {
     if (source !== 'google' && source !== 'hybrid') return;
@@ -769,7 +770,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   function groundProgress(): number {
       // (with Google's 3D Maps: also its own view drawn, at the place, and a moment to settle)
       if (source === 'osm' && osm) {
-        if (g3d && !g3d.failed && !opts.phone) return Math.min(osm.progress, !g3d.ok ? 0.4 : g3d.steady && g3d.sinceJump > 3000 ? 1 : 0.9);
+        if (g3d && !g3d.failed && !opts.phone) return Math.min(osm.progress, !g3d.ok ? 0.4 : sweepI < SWEEP_N ? 0.5 + 0.4 * Math.max(0, sweepI) / SWEEP_N : g3d.steady && performance.now() - sweepDone > 1500 ? 1 : 0.92); // (and your own view redrawn after the look-round)
         return osm.progress;
       }
       if (source === 'none' || failed) return 1;
@@ -833,7 +834,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     roundRes = w;
   }
   function place(lat: number, lon: number) {
-    placedAt = performance.now(); roundYaw = NaN; weatherIn = false; datum = null; datumN = 0; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0); pickedXZ.set(0, 0); spotVer = -1; settledFor.set(NaN, NaN);
+    placedAt = performance.now(); roundYaw = NaN; sweepI = -1; weatherIn = false; datum = null; datumN = 0; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0); pickedXZ.set(0, 0); spotVer = -1; settledFor.set(NaN, NaN);
     const ecef = new Geodetic(radians(lon), radians(lat), 0).toECEF();
     const e = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
     Ellipsoid.WGS84.getEastNorthUpVectors(ecef, e, n, u);
@@ -1101,8 +1102,19 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         if (g3d) g3d.setShown(ph && k > 0.01);
         if (g3d && ph) {
           const cosL = Math.cos((at.lat * Math.PI) / 180), f = fwdV.set(0, 0, -1).applyQuaternion(camera.quaternion);
-          g3d.setCamera({ lat: at.lat - camera.position.z / 111320, lng: at.lon + camera.position.x / (111320 * cosL), alt: camera.position.y,
-            heading: (Math.atan2(f.x, -f.z) * 180) / Math.PI, tilt: 90 + (Math.asin(THREE.MathUtils.clamp(f.y, -1, 1)) * 180) / Math.PI, fov: camera.fov });
+          let heading = (Math.atan2(f.x, -f.z) * 180) / Math.PI, tilt = 90 + (Math.asin(THREE.MathUtils.clamp(f.y, -1, 1)) * 180) / Math.PI;
+          // Before you arrive, Google's camera looks all round (eight ways, at the horizon and down at the streets), waiting
+          // each time until it has drawn: turning after landing then shows detail already loaded, not coarse blocks and
+          // shards sharpening (Google's viewer loads only what it is looking at)
+          if (!shownHere && wholeHere === false && osm?.ready) {
+            const now = performance.now();
+            if (sweepI < 0) { sweepI = 0; sweepAt = now; sweepH0 = heading; }
+            if (sweepI < SWEEP_N) {
+              heading = sweepH0 + (Math.floor(sweepI / 2) + 1) * (360 / (SWEEP_N / 2)); tilt = sweepI % 2 ? 68 : 92;
+              if ((g3d.steady && now - sweepAt > 1200) || now - sweepAt > 4000) { sweepI++; sweepAt = now; if (sweepI >= SWEEP_N) sweepDone = now; }
+            }
+          }
+          g3d.setCamera({ lat: at.lat - camera.position.z / 111320, lng: at.lon + camera.position.x / (111320 * cosL), alt: camera.position.y, heading, tilt, fov: camera.fov });
           // at night still a moonlit view of where you are (darkened to the photo's black, nothing could be seen): a floor
           // of light, brighter with the Moon up, cool and greyed the way the eye sees by moonlight
           const nightK = cu.get('uNight')!.value as number, floor = 0.17 + (moonAlt > 3 ? 0.12 * o.moonLit : 0);
