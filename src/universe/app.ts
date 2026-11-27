@@ -362,10 +362,12 @@ export class ParallaxSystem extends createSystem({}) {
     if (at !== this.earthAt) { this.earthAt = at; this.bd.place(ctx.obs.lat, ctx.obs.lon); this.annot.setLandmarks([]); this.landmarks = []; this.lmKey = ''; }
     this.tickLandmarks();
     const cam = ctx.world.camera as THREE.PerspectiveCamera;
-    const visible = !this.phone && this.groundOn && this.unfold < 0.3 && this.epoch.years === 0;
+    // (deep time keeps the ground: its star trails belong in the sky, behind the hills and buildings)
+    const visible = !this.phone && this.groundOn && this.unfold < 0.3;
     const camLocal = this.sky.local.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(cam.getWorldQuaternion(new THREE.Quaternion()));
     // Google's 3D Maps behind the canvas: no solid background in front of it
-    { const pr = this.bd.photoReal; if (pr !== this.photoWas && !ctx.world.session && !this.phone) { this.photoWas = pr; ctx.world.scene.background = pr ? null : new THREE.Color(0x030406); } }
+    // (only while the ground is shown: in 3D space the canvas is solid again, and Google's map stays hidden behind it)
+    { const pr = this.bd.photoReal && this.bd.quad.visible; if (pr !== this.photoWas && !ctx.world.session && !this.phone) { this.photoWas = pr; ctx.world.scene.background = pr ? null : new THREE.Color(0x030406); } }
     this.bd.update({ blur: false, visible, camLocal, fov: cam.fov, aspect: cam.aspect, date: this.now(), moonLit: this.moonLit, glow: THREE.MathUtils.clamp((6.5 - this.eyeLimit) / 2.5, 0.25, 1), up: this.ascentM, timeScale: this.lapse ? (LAPSE_HOURS * 3600) / LAPSE_SECONDS : 1, seeThrough: this.seeThrough, clouds: this.wxOn });
     // arriving facing a wall: turned down the open street before the place is shown (not on a phone or in a headset,
     // where the view is where you really look)

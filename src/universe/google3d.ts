@@ -5,7 +5,7 @@
 // Farside's own canvas stays on top: the sky, stars, clouds and labels over it, and its free world drawn unseen as the
 // mask of where the ground is (see backdrop.ts).
 type LatLngAlt = { lat: number; lng: number; altitude: number };
-type Map3D = HTMLElement & { cameraPosition: LatLngAlt; heading: number; tilt: number; roll: number; fov: number; range: number; mode: string; defaultUIHidden: boolean };
+type Map3D = HTMLElement & { cameraPosition: LatLngAlt; heading: number; tilt: number; roll: number; fov: number; range: number; mode: string; defaultUIHidden: boolean; flyCameraTo?: (o: { endCamera: object; durationMillis: number }) => void };
 
 export type Google3D = {
   /** True once the viewer has loaded and drawn without an error. */
@@ -75,9 +75,11 @@ export function google3d(key: string): Google3D {
       if (!moved) return;
       stillSince = performance.now();
       last = { lat: c.lat, lng: c.lng, alt: c.alt, heading: c.heading, tilt: c.tilt, fov: c.fov };
-      el.cameraPosition = { lat: c.lat, lng: c.lng, altitude: c.alt };
-      el.heading = ((c.heading % 360) + 360) % 360; el.tilt = Math.max(0, Math.min(180, c.tilt)); el.roll = 0;
-      el.fov = Math.max(5, Math.min(80, c.fov));
+      // all of the camera in one step: set one property at a time, Google drew frames in between with a half-moved camera
+      // (its buildings twitched against Farside's sky and labels)
+      const cam = { cameraPosition: { lat: c.lat, lng: c.lng, altitude: c.alt }, heading: ((c.heading % 360) + 360) % 360, tilt: Math.max(0, Math.min(180, c.tilt)), roll: 0, fov: Math.max(5, Math.min(80, c.fov)) };
+      if (typeof el.flyCameraTo === 'function') el.flyCameraTo({ endCamera: cam, durationMillis: 0 });
+      else { el.cameraPosition = cam.cameraPosition; el.heading = cam.heading; el.tilt = cam.tilt; el.roll = 0; el.fov = cam.fov; }
     },
     setShown(on) { box.style.visibility = on ? 'visible' : 'hidden'; },
     setFilter(f) { if (box.style.filter !== f) box.style.filter = f; },

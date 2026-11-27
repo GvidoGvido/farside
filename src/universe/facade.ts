@@ -41,9 +41,12 @@ export function facadeMaterial(roof: { map: THREE.Texture | null; box: THREE.Vec
         vec4 w = modelMatrix * vec4(p, 1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vC = color;
         vBT = uv + vec2(modelMatrix[3][1]); gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uRoof; uniform float uRoofOn; uniform vec3 uBox; varying vec3 vW, vN, vC; varying vec2 vBT;
+      uniform sampler2D uRoof; uniform float uRoofOn, uGrow; uniform vec3 uBox; varying vec3 vW, vN, vC; varying vec2 vBT;
       ${FACADE_GLSL}
       void main(){
+        // as the mask of Google's 3D Maps: only the buildings near you (far off, Google's own view has simplified its
+        // buildings, and the free world's outlines claimed ground where Google shows sky: pale blocks on the horizon)
+        if (uGrow > 0.0 && length(vW.xz) > 700.0) discard;
         vec3 col = vC;
         if (abs(vN.y) > 0.5) {
           // the roof: Google's photo of it (uBox: the photo's centre x, z and half-width)

@@ -275,6 +275,8 @@ body:not(.preview) #annot { display: none; }
 .a { position: absolute; left: 0; top: 0; white-space: nowrap; pointer-events: auto; cursor: pointer; will-change: transform; padding: 1px 2px; border-radius: 4px;
   text-shadow: 0 0 6px rgba(0, 0, 0, .9), 0 1px 2px rgba(0, 0, 0, .85); transition: opacity .25s, color .2s; }
 .a:hover { color: var(--accent) !important; }
+.a { transition: opacity .35s ease; }
+.a.hid { opacity: 0 !important; pointer-events: none; }
 .a-planet, .a-moon, .a-sun { font: 500 14px var(--sans); color: #fff; }
 .a-star { font: 400 12.5px var(--sans); color: rgba(242, 244, 247, .86); }
 .a-con { font: 450 10.5px var(--sans); text-transform: uppercase; color: rgba(170, 200, 235, .72); letter-spacing: .24em; }

@@ -88,7 +88,9 @@ class Composite extends Effect {
         if (ground < 0.5) g += cloud * uNight * vec3(0.05, 0.048, 0.046) * (0.35 + 0.65 * uGlow);
         // see-through: the clouds thin to a veil and the stars behind them shine at full strength
         g = mix(g, g * 0.4, cloud * uThrough);
-        o = vec4(g, (1.0 - ground) * (1.0 - cloud * (1.0 - uThrough)));
+        // how much of Farside's sky (the stars) shows through: hidden behind thick cloud, a faint glint through thin
+        float cover = smoothstep(0.03, 0.4, cloud);
+        o = vec4(g, (1.0 - ground) * (1.0 - cover * (1.0 - uThrough)));
         // Google's 3D Maps behind the canvas: the ground here is only the mask of where it shows through (and the lights
         // Farside adds at night); the sky is never fully transparent, so it stays apart from the ground in the mask
         // By day Google's own sky shows and only Farside's clouds lie over it (as much as the forecast's cover); toward
@@ -752,7 +754,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   /** Google's tiles can't be had (refused, out of credit, or no answer in time): the free world everywhere instead. */
   // Google's raw tiles refused (an EEA-billed project): its 3D Maps viewer instead, for the rest of the session; the free
   // world is drawn unseen as the mask of where the ground is (and is what you see if the viewer can't be had either)
-  let g3d: Google3D | null = null, tilesRefused = false;
+  let g3d: Google3D | null = null, tilesRefused = false, g3dBlur = 0;
   const photo = () => !!g3d && g3d.ok && source === 'osm' && !opts.phone;
   function fallBack(why: string) {
     if (source !== 'google' && source !== 'hybrid') return;
@@ -1079,7 +1081,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       cu.get('uNight')!.value = THREE.MathUtils.smoothstep(-sunAlt, 2, 10); cu.get('uGlow')!.value = o.glow;
       cu.get('uTwi')!.value = 1 - THREE.MathUtils.smoothstep(sunAlt, -1, 5); (cu.get('uSun')!.value as THREE.Vector3).copy(sunE).applyMatrix4(rot);
       // the stars show through cloud at night by default (thinned to a veil; the see-through switch clears it entirely)
-      cu.get('uThrough')!.value = o.seeThrough ? 1 : 0.3 * THREE.MathUtils.smoothstep(-sunAlt, 6, 12); // the gaps show the stars; thick cloud covers them
+      cu.get('uThrough')!.value = o.seeThrough ? 1 : 0.12 * THREE.MathUtils.smoothstep(-sunAlt, 6, 12); // the gaps show the stars; cloud covers them, a faint glint through
       cu.get('uLights')!.value = THREE.MathUtils.smoothstep(-sunAlt, -1, 6) * (0.6 + 0.4 * o.glow); cu.get('uGroundY')!.value = ground ?? 0;
       // Google's 3D Maps behind the canvas: its camera on Farside's eye (position above sea level, heading, tilt, field of
       // view), exposed for the hour like the photographed ground was (it is a daylight photograph too)
@@ -1095,7 +1097,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         // haze: a grey day's (with the forecast's cover) and the forecast's visibility; at night the land fades into the dark
         cu.get('uHazeK')!.value = 0; // (sampled from the sky above it came out too bright: off for now)
         cu.get('uVisM')!.value = THREE.MathUtils.clamp((wx?.visibilityM ?? 30000) * 0.35, 2500, 14000);
-        if (g3d) g3d.setShown(ph);
+        // (only while the ground is shown: in 3D space it is gone, and the space around you no longer drew over a map)
+        if (g3d) g3d.setShown(ph && k > 0.01);
         if (g3d && ph) {
           const cosL = Math.cos((at.lat * Math.PI) / 180), f = fwdV.set(0, 0, -1).applyQuaternion(camera.quaternion);
           g3d.setCamera({ lat: at.lat - camera.position.z / 111320, lng: at.lon + camera.position.x / (111320 * cosL), alt: camera.position.y,
@@ -1107,7 +1110,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
           // an overcast day flattens and greys the light: Google's picture (taken in sunshine) too, and its blue sky in any
           // sliver where Farside's outline of the land is only close to Google's then reads as the same grey sky
           const ov = THREE.MathUtils.smoothstep(skyCover, 0.55, 0.85) * (1 - nightK);
-          g3d.setFilter(`brightness(${(gk * (1 - 0.08 * ov)).toFixed(3)}) saturate(${((1 - 0.6 * nightK) * (1 - 0.6 * ov)).toFixed(2)}) hue-rotate(${(-12 * nightK).toFixed(1)}deg) contrast(${(1 + 0.12 * nightK - 0.12 * ov).toFixed(2)})`);
+          g3d.setFilter(`${g3dBlur > 0.3 ? `blur(${g3dBlur.toFixed(1)}px) ` : ''}brightness(${(gk * (1 - 0.08 * ov)).toFixed(3)}) saturate(${((1 - 0.6 * nightK) * (1 - 0.6 * ov)).toFixed(2)}) hue-rotate(${(-12 * nightK).toFixed(1)}deg) contrast(${(1 + 0.12 * nightK - 0.12 * ov).toFixed(2)})`);
         } }
       cu.get('uInvProj')!.value.copy(camera.projectionMatrixInverse); cu.get('uCamWorld')!.value.copy(camera.matrixWorld);
       const ov = clouds.atmosphereOverlay; cu.get('uOverlay')!.value = ov?.map ?? null; cu.get('uHasOverlay')!.value = ov ? 1 : 0;
@@ -1189,6 +1192,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       {
         const v = blurV.set(0, 0, -1).applyQuaternion(prevQ).applyQuaternion(qInv.copy(o.camLocal).invert());
         const t = Math.tan((o.fov * DEG) / 2), want = new THREE.Vector2(v.z < 0 ? (v.x / -v.z) / (t * o.aspect) * 0.5 : 0, v.z < 0 ? (v.y / -v.z) / t * 0.5 : 0).multiplyScalar(0.6);
+        // Google's 3D Maps can't be smeared along the motion (its drawing is sealed): softened evenly while turning fast
+        g3dBlur += (Math.min(4, Math.max(0, want.length() * size.x / Math.max(1, renderer.getPixelRatio()) - 6) * 0.08) - g3dBlur) * 0.35; // only a quick turn
         if (!o.blur || want.length() < 0.0015) want.set(0, 0); else if (want.length() > 0.06) want.setLength(0.06);
         (quadMat.uniforms.uBlur.value as THREE.Vector2).lerp(want, 0.5);
         prevQ.copy(o.camLocal);

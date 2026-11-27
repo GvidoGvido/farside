@@ -172,7 +172,7 @@ export class Annotator {
     let n = this.pool.get(it.id);
     if (!n) {
       const el = document.createElement('div');
-      el.className = 'a a-' + it.kind;
+      el.className = 'a a-' + it.kind + ' hid'; el.style.display = 'none';
       el.dataset.aid = it.id;
       el.textContent = it.kind === 'dso' ? `‹ ${it.text}` : it.kind === 'cloud' ? `☁ ${it.text}` : it.text;
       if (it.target.kind === 'landmark') el.classList.add('lm-' + it.target.lm.kind);
@@ -295,7 +295,14 @@ export class Annotator {
       }
     }
     this.spots = spots;
-    for (const [id, n] of this.pool) n.el.style.display = shown.has(id) ? '' : 'none';
+    // shown and hidden with a short fade (switched on and off they popped as you turned, and as places loaded); a new
+    // label starts faded and comes up from the next frame
+    for (const [id, n] of this.pool) {
+      const on = shown.has(id), el = n.el;
+      if (on) { if (el.style.display === 'none') { el.style.display = ''; el.classList.add('hid'); } else if (el.classList.contains('hid')) el.classList.remove('hid'); }
+      else if (!el.classList.contains('hid')) { el.classList.add('hid'); (n as { offAt?: number }).offAt = performance.now(); }
+      else if (el.style.display !== 'none' && performance.now() - ((n as { offAt?: number }).offAt ?? 0) > 400) el.style.display = 'none';
+    }
     const aimId = aim?.it.id ?? null;
     if (aimId !== this.aimId) {
       if (this.aimId) this.pool.get(this.aimId)?.el.classList.remove('aim');
