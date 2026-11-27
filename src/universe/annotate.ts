@@ -110,6 +110,7 @@ export class Annotator {
         if (o.messier) add(`m ${o.messier}`, it), add(`messier ${o.messier}`, it);
         if (/ (galaxy|nebula|cluster)$/i.test(o.name || '')) add(o.name.replace(/ (galaxy|nebula|cluster)$/i, '') + (/galaxy/i.test(o.name) ? ' galaxy' : ''), it);
       } else if (it.kind === 'star') add(it.text, it, it.mag > 2.2); // faint stars with word-like names only when capitalised
+      else if (t.kind === 'landmark') add(t.lm.name, it); // by its name alone ("Matterhorn", not "Matterhorn 4478")
       else add(it.text, it);
     }
     // what people call things
