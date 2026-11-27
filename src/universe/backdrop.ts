@@ -257,7 +257,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         if (uFacade > 0.5) {
           vec3 fc; float fw = facadeWin(vW, n, vUv.x + uModelY, vUv.y + uModelY, fc), tall = step(40.0, vUv.y - vUv.x);
           vec3 run = vec3(floor(fc.x / mix(1.0, 4.0, tall)), fc.y, fc.z);
-          lit = step(mix(0.74, 0.85, tall), fsHash(run + 3.0)) * fw * wall; cell = run;
+          lit = step(mix(0.74, 0.85, tall), fsHash(run + 3.0)) * fw * wall; cell = fc;
         }
         // street light falls in pools under lamps about 30 m apart, on paving (grey, not green), not over the whole ground
         // (lighting every level surface relit the entire ground pale at dusk and night)
@@ -269,7 +269,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         float sat = max(alb.r, max(alb.g, alb.b)) - min(alb.r, min(alb.g, alb.b));
         float paved = smoothstep(0.16, 0.06, sat) * (1.0 - clamp(veg, 0.0, 1.0));
         vec3 sodium = vec3(1.0, 0.6, 0.28) * street * paved * pool * (0.03 + dot(alb, vec3(0.33)) * 0.55);
-        vec3 win = mix(vec3(1.0, 0.76, 0.45), vec3(0.8, 0.88, 1.0), step(0.88, hash3(floor(cell) + 7.0))) * lit * 0.32;
+        // each lit window its own: warm or (now and then) cool, brighter or dimmer, a little brighter at its middle
+        float wl = 0.22 + 0.28 * hash3(floor(cell) + 13.0);
+        vec3 win = mix(vec3(1.0, 0.72, 0.4), vec3(0.78, 0.86, 1.0), step(0.85, hash3(floor(cell) + 7.0))) * lit * wl;
         gl_FragColor = vec4((sodium + win) * exp(-dist / 7000.0), 1.0);
       }`,
   });

@@ -12,7 +12,12 @@ import * as THREE from 'three';
 export const FACADE_GLSL = /* glsl */ `
   float fsHash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
   float facadeWin(vec3 w, vec3 n, float base, float top, out vec3 cell){
-    vec2 t = normalize(vec2(-n.z, n.x) + 1e-5);
+    // one way round for every wall: the building's material had the mesh's normal (outlines wound either way, so some
+    // walls faced in) and the night lights the screen's (always toward you); a flipped normal mirrored the bay grid, and
+    // lit panes sat half off the drawn windows
+    vec2 nh = normalize(n.xz + 1e-5); if (nh.x < -1e-3 || (abs(nh.x) <= 1e-3 && nh.y < 0.0)) nh = -nh;
+    n = vec3(nh.x, 0.0, nh.y);
+    vec2 t = vec2(-n.z, n.x);
     float s = dot(w.xz, t) / 3.0, fl = (w.y - base) / 3.2;
     cell = vec3(floor(s), floor(fl), floor(dot(w.xz, normalize(n.xz + 1e-5)) * 0.5));
     vec2 f = vec2(fract(s), fract(fl));
