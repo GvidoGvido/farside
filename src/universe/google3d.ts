@@ -63,7 +63,9 @@ export function google3d(key: string): Google3D {
   return {
     get ok() { return ok && !failed; },
     get failed() { return failed; },
-    get steady() { return steady || performance.now() - stillSince > 6000; },
+    // Google's own signal that the view is fully drawn; only if it never comes, a generous limit (a still camera for a
+    // few seconds wasn't enough: you arrived on coarse, half-loaded mountains)
+    get steady() { return steady || performance.now() - jumpAt > 25000; },
     get sinceJump() { return performance.now() - jumpAt; },
     setCamera(c) {
       if (!el) return;
