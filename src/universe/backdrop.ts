@@ -59,7 +59,7 @@ export function expFor(layer: number, coverPct: number) {
 class Composite extends Effect {
   constructor() {
     super('FarsideComposite', /* glsl */ `
-      uniform float uNight, uGlow, uLights, uGroundY, uGroundK, uSkyK; uniform mat4 uInvProj, uCamWorld; uniform sampler2D uOverlay, uAlbedo, uNormal, uCity; uniform float uHasOverlay, uThrough, uTwi, uPhoto, uSkyOpaque; uniform vec3 uSun;
+      uniform float uNight, uGlow, uLights, uGroundY, uGroundK, uSkyK; uniform mat4 uInvProj, uCamWorld; uniform sampler2D uOverlay, uAlbedo, uNormal, uCity; uniform float uHasOverlay, uThrough, uTwi, uPhoto, uSkyOpaque, uHazeK, uVisM; uniform vec3 uSun;
 
       void mainImage(const in vec4 c, const in vec2 uv, const in float depth, out vec4 o){
         vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, 1.0, 1.0); vec3 d = normalize((uCamWorld * vec4(v.xyz / v.w, 0.0)).xyz);
@@ -94,13 +94,26 @@ class Composite extends Effect {
         // By day Google's own sky shows and only Farside's clouds lie over it (as much as the forecast's cover); toward
         // night Farside's whole sky takes over (premultiplied: the colour scaled by how much of it covers Google's)
         if (uPhoto > 0.5) {
-          o = ground > 0.5 ? vec4(uLights > 0.01 ? texture2D(uCity, uv).rgb * uLights : vec3(0.0), 0.0) : vec4(o.rgb, max(o.a, 0.004));
+          if (ground > 0.5) {
+            // haze over Google's world with distance, in the colour of Farside's sky just above (on a grey day the land
+            // fades into the sky; it also covers the slivers where Farside's outline of the land is only close to Google's)
+            vec4 vp = uInvProj * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0); float dist = length(vp.xyz / vp.w);
+            float haze = uHazeK * clamp(1.0 - exp(-dist / uVisM), 0.0, 0.92);
+            vec3 hc = vec3(0.0); float found = 0.0;
+            for (int k = 1; k <= 16; k++) {
+              vec2 q = uv + vec2(0.0, float(k) * 10.0 * texelSize.y);
+              if (found < 0.5 && q.y < 1.0 && readDepth(q) >= 0.99999) { hc = texture2D(inputBuffer, q).rgb * uSkyK; found = 1.0; }
+            }
+            haze *= found;
+            vec3 lights = uLights > 0.01 ? texture2D(uCity, uv).rgb * uLights : vec3(0.0);
+            o = vec4(lights + hc * haze, -haze); // (alpha < 0: ground, covered by this much haze)
+          } else o = vec4(o.rgb, max(o.a, 0.004));
         }
       }`, {
       blendFunction: BlendFunction.SET, attributes: EffectAttribute.DEPTH,
       uniforms: new Map<string, THREE.Uniform>([['uNight', new THREE.Uniform(0)], ['uGlow', new THREE.Uniform(1)], ['uInvProj', new THREE.Uniform(new THREE.Matrix4())],
         ['uCamWorld', new THREE.Uniform(new THREE.Matrix4())], ['uOverlay', new THREE.Uniform(null)], ['uHasOverlay', new THREE.Uniform(0)],
-        ['uLights', new THREE.Uniform(0)], ['uGroundY', new THREE.Uniform(0)], ['uAlbedo', new THREE.Uniform(null)], ['uNormal', new THREE.Uniform(null)], ['uCity', new THREE.Uniform(null)], ['uThrough', new THREE.Uniform(0)], ['uGroundK', new THREE.Uniform(1)], ['uSkyK', new THREE.Uniform(1)], ['uTwi', new THREE.Uniform(0)], ['uPhoto', new THREE.Uniform(0)], ['uSkyOpaque', new THREE.Uniform(1)], ['uSun', new THREE.Uniform(new THREE.Vector3(0, 1, 0))]]),
+        ['uLights', new THREE.Uniform(0)], ['uGroundY', new THREE.Uniform(0)], ['uAlbedo', new THREE.Uniform(null)], ['uNormal', new THREE.Uniform(null)], ['uCity', new THREE.Uniform(null)], ['uThrough', new THREE.Uniform(0)], ['uGroundK', new THREE.Uniform(1)], ['uSkyK', new THREE.Uniform(1)], ['uTwi', new THREE.Uniform(0)], ['uPhoto', new THREE.Uniform(0)], ['uSkyOpaque', new THREE.Uniform(1)], ['uHazeK', new THREE.Uniform(0)], ['uVisM', new THREE.Uniform(30000)], ['uSun', new THREE.Uniform(new THREE.Vector3(0, 1, 0))]]),
     });
   }
 }
@@ -251,9 +264,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         // they read as grey slabs between the towers); at night the whole sky
         float open = 1.0;
         for (int i = 0; i < 12; i++) { float a = float(i) * 0.5236; for (int r = 1; r <= 2; r++) { vec2 d = vec2(cos(a), sin(a)) * uPx * float(r) * 9.0; open = min(open, smoothstep(0.0005, 0.003, texture2D(uMap, vUv + d).a)); } }
-        float cov = mix(clamp(1.0 - T, 0.0, 1.0) * open, 1.0, uSkyOpaque);
-        // the sky's colour scaled by how much of it covers Google's (premultiplied); the ground's added lights kept
-        gl_FragColor = vec4(vec3(mix(1.0, mix(1.0, cov, sky), uK)), mix(1.0, sky * cov, uK));
+        float cov = mix(clamp(1.0 - T, 0.0, 1.0) * open, 1.0, uSkyOpaque), haze = clamp(-T, 0.0, 1.0);
+        // the sky's colour scaled by how much of it covers Google's (premultiplied); over the ground, its haze and lights
+        gl_FragColor = vec4(vec3(mix(1.0, mix(1.0, cov, sky), uK)), mix(1.0, sky * cov + (1.0 - sky) * haze, uK));
       }`,
     transparent: true, depthTest: false, depthWrite: false,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor,
@@ -1074,8 +1087,14 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         osmMat.uniforms.uGrow.value = ph ? 1 : 0; cityMat.uniforms.uNoWin.value = ph ? 1 : 0;
         // Farside's whole sky over Google's from dusk on (Google's is always day); by day only the clouds
         // (and under an overcast forecast by day too: a strip of Google's clear blue under a grey deck read as two skies)
-        const so = Math.max(1 - THREE.MathUtils.smoothstep(sunAlt, -3, 4), o.clouds ? THREE.MathUtils.smoothstep(skyCover, 0.6, 0.85) : 0);
+        // (by day always Google's own sky, overcast too: our sky beside it where our outline of the ground is only close to
+        // Google's left blocks of one sky inside the other; our clouds lie over it instead, thinning near any outline)
+        const overcast = o.clouds ? THREE.MathUtils.smoothstep(skyCover, 0.55, 0.85) : 0;
+        const so = Math.max(1 - THREE.MathUtils.smoothstep(sunAlt, -3, 4), overcast);
         cu.get('uSkyOpaque')!.value = so; alphaMat.uniforms.uSkyOpaque.value = so;
+        // haze: a grey day's (with the forecast's cover) and the forecast's visibility; at night the land fades into the dark
+        cu.get('uHazeK')!.value = 0; // (sampled from the sky above it came out too bright: off for now)
+        cu.get('uVisM')!.value = THREE.MathUtils.clamp((wx?.visibilityM ?? 30000) * 0.35, 2500, 14000);
         if (g3d) g3d.setShown(ph);
         if (g3d && ph) {
           const cosL = Math.cos((at.lat * Math.PI) / 180), f = fwdV.set(0, 0, -1).applyQuaternion(camera.quaternion);
@@ -1085,7 +1104,10 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
           // of light, brighter with the Moon up, cool and greyed the way the eye sees by moonlight
           const nightK = cu.get('uNight')!.value as number, floor = 0.17 + (moonAlt > 3 ? 0.12 * o.moonLit : 0);
           const gk = Math.max(Math.pow(groundK, 0.8), floor * nightK + Math.pow(groundK, 0.8) * (1 - nightK));
-          g3d.setFilter(`brightness(${gk.toFixed(3)}) saturate(${(1 - 0.6 * nightK).toFixed(2)}) hue-rotate(${(-12 * nightK).toFixed(1)}deg) contrast(${(1 + 0.12 * nightK).toFixed(2)})`);
+          // an overcast day flattens and greys the light: Google's picture (taken in sunshine) too, and its blue sky in any
+          // sliver where Farside's outline of the land is only close to Google's then reads as the same grey sky
+          const ov = THREE.MathUtils.smoothstep(skyCover, 0.55, 0.85) * (1 - nightK);
+          g3d.setFilter(`brightness(${(gk * (1 - 0.08 * ov)).toFixed(3)}) saturate(${((1 - 0.6 * nightK) * (1 - 0.6 * ov)).toFixed(2)}) hue-rotate(${(-12 * nightK).toFixed(1)}deg) contrast(${(1 + 0.12 * nightK - 0.12 * ov).toFixed(2)})`);
         } }
       cu.get('uInvProj')!.value.copy(camera.projectionMatrixInverse); cu.get('uCamWorld')!.value.copy(camera.matrixWorld);
       const ov = clouds.atmosphereOverlay; cu.get('uOverlay')!.value = ov?.map ?? null; cu.get('uHasOverlay')!.value = ov ? 1 : 0;

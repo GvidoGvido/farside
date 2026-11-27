@@ -35,9 +35,9 @@ export function facadeMaterial(roof: { map: THREE.Texture | null; box: THREE.Vec
     vertexShader: /* glsl */ `
       varying vec3 vW, vN, vC; varying vec2 vBT; uniform float uGrow;
       void main(){ vec3 p = position;
-        // as the mask of Google's 3D Maps (uGrow 1): roofs raised a quarter of their height and 8 m more, so Google's own taller
+        // as the mask of Google's 3D Maps (uGrow 1): roofs raised 4 m (a taller rule left slabs of Google's sky over slim towers), so Google's own taller
         // buildings are never cut off by the sky drawn over them
-        if (uGrow > 0.0 && p.y > uv.x + 0.5) p.y += uGrow * ((uv.y - uv.x) * 0.25 + 8.0);
+        if (uGrow > 0.0 && p.y > uv.x + 0.5) p.y += uGrow * 4.0;
         vec4 w = modelMatrix * vec4(p, 1.0); vW = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vC = color;
         vBT = uv + vec2(modelMatrix[3][1]); gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
