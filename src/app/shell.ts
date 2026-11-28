@@ -43,10 +43,11 @@ const guide = createGuide(ai);
 let mode: "sky" | "space" | "ar" = "sky";
 let forecast: Forecast | null = null;
 addEventListener("farside:weather", (e) => { forecast = (e as CustomEvent<Forecast | null>).detail; });
+const appNow = () => universe()?.clock() ?? new Date();
 /** The weather the guide may use: clouds now, by layer, and the next hours (from the forecast, if there is one). */
 function weatherFacts(): Record<string, unknown> | undefined {
   if (!forecast) return undefined;
-  const now = new Date(), { i } = hourAt(forecast, now), tr = trend(forecast, now);
+  const now = appNow(), { i } = hourAt(forecast, now), tr = trend(forecast, now);
   return { weather: {
     sky_cover_now_percent: totalCover(forecast.hours[0][i]),
     clouds_now: classify(forecast.hours[0][i]).map((r) => ({ type: r.type, height_km: r.baseKm, cover_percent: Math.round(r.cover), may_bring: r.brings })),
@@ -439,6 +440,7 @@ async function ask(question: string, obs: Obs) {
   const t0 = performance.now();
   let tUnderstood = t0, tFacts = t0, target: SolarSystemBody | null = null, action: Action | null = null;
   await guide.ask(question, observer, {
+    now: appNow(), // the time the app shows (moved by the time-lapse or a jump in time), not the wall clock
     context: weatherFacts(),
     on: {
       understood: (a, s) => {
@@ -452,7 +454,7 @@ async function ask(question: string, obs: Obs) {
         target = focusTarget(f);
         const u = universe();
         if (target) {
-          const p = position(target, new Date(), observer);
+          const p = position(target, appNow(), observer);
           const where = p.altApparent > 0 ? `${p.altApparent.toFixed(1)}° above ${compass(p.az)} · mag ${p.mag.toFixed(1)}` : `below the horizon (${compass(p.az)})`;
           c.set("compute", "done", `${target} · ${where}`, { text: `${SOURCE_LABEL.engine} · ${fmtMs(tFacts - tUnderstood)}`, cls: "engine" });
           if (action?.intent === "travel") u?.setSpace(true);

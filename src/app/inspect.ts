@@ -504,8 +504,9 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
     const stage = turn.querySelector<HTMLElement>(".stage span:last-child")!, said = turn.querySelector<HTMLElement>(".said")!, meta = turn.querySelector<HTMLElement>(".meta")!, acts = turn.querySelector<HTMLElement>(".acts")!;
     const t0 = performance.now();
     const a = await ctx.guide.ask(`About ${c.title}: ${q}`, ctx.observer(), {
-      chat: true,
-      context: { looking_at: c.facts, ...(history.length ? { earlier_in_this_conversation: history.slice(-3) } : {}), ...(ctx.context() ?? {}) },
+      chat: true, now: ctx.now?.(),
+      // (the weather only for things in the sky: a bridge isn't hidden by stratus)
+      context: { looking_at: c.facts, ...(history.length ? { earlier_in_this_conversation: history.slice(-3) } : {}), ...(c.wiki ? {} : ctx.context() ?? {}) },
       on: {
         understood: () => { stage.textContent = "Computing with the sky engine"; },
         facts: () => { stage.textContent = "Writing"; },
