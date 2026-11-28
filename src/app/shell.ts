@@ -4,7 +4,7 @@ import { ai } from "../firebase";
 import { createGuide, type Source } from "../ai/guide";
 import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
-import type { Landmark } from "../universe/landmarks";
+import { dirFor, type Landmark } from "../universe/landmarks";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
 import { showCard, closeCard, askOnOpen, type Anchor } from "./inspect";
 import { arrive } from "./veil";
@@ -410,6 +410,18 @@ async function ask(question: string, obs: Obs) {
     say?.("");
     // not a place after all ("Andromeda", "aurora"): the guide takes it as a question
     if (!travelRequest(question)) { /* fall through */ } else { say?.(`Couldn't find “${dest}”`); return; }
+  }
+  // a landmark around you named in the question but not labelled right now (too many names on a skyline): found anyway
+  if (u0 && !named.length && !dest && !(mode === "space")) {
+    const ql = question.toLowerCase().replace(/[’]/g, "'");
+    const lm = u0.landmarks.filter((l) => l.name.length >= 5 && new RegExp(`(^|[^a-z0-9])${l.name.toLowerCase().replace(/[’]/g, "'").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(ql))
+      .sort((a, b) => b.name.length - a.name.length || Number(b.visible) - Number(a.visible) || a.distM - b.distM)[0];
+    if (lm) {
+      $("cards").replaceChildren(); document.body.classList.remove("asking");
+      askOnOpen(question); u0.pick({ kind: "landmark", lm } as AnnotationTarget);
+      if (mode !== "ar") u0.turnToDir(dirFor(lm.bearing, lm.alt));
+      return;
+    }
   }
   const nearRef = /\b(near|next to|beside|by|left of|right of|above|below)\b/i.test(question);
   if (u0 && named.length === 1 && !nearRef && !(mode === "space" && /\b(take me|fly|go to|travel|land)\b/i.test(question))) {

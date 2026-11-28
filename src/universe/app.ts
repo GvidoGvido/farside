@@ -346,7 +346,8 @@ export class ParallaxSystem extends createSystem({}) {
       this.lmKey = key; this.landmarks = list;
       // label what you can see: every town and peak in view, landmarks only nearby, at most ~120 on the horizon
       // (a tall one, a dome or a tower over the roofs, further off too)
-      const shown = list.filter((l) => l.visible && (l.kind !== 'landmark' || l.distM < 2500 || (l.distM < 6000 && (l.height ?? 0) > 40))).sort((a, b) => landmarkPriority(b) - landmarkPriority(a)).slice(0, 120);
+      const far = new Set(list.filter((l) => l.kind === 'landmark' && l.visible && l.distM >= 2500 && l.distM < 6000 && (l.height ?? 0) > 40).sort((a, b) => (b.height ?? 0) - (a.height ?? 0)).slice(0, 12));
+      const shown = list.filter((l) => l.visible && (l.kind !== 'landmark' || l.distM < 2500 || far.has(l))).sort((a, b) => landmarkPriority(b) - landmarkPriority(a)).slice(0, 120);
       this.annot.setLandmarks(shown.map((l) => {
         const d = dirFor(l.bearing, l.alt);
         return { id: l.id, text: l.kind === 'peak' && l.elevation ? `${l.name} ${Math.round(l.elevation)}` : l.name, dir: new THREE.Vector3(d.x, d.y, d.z), prio: landmarkPriority(l), target: { kind: 'landmark' as const, lm: l } };
