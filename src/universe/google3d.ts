@@ -21,8 +21,9 @@ export type Google3D = {
   setFilter(f: string): void;
 };
 
-/** Metres from the eye to the orbit centre the viewer's camera is set by (small: the eye barely depends on rounding) */
-const RANGE = 10;
+/** Metres from the eye to the orbit centre the viewer's camera is set by. About Google's own: the viewer loads detail for
+ *  what it takes to be in focus, and with a centre 10 m off it was slow to sharpen the distance. */
+const RANGE = 1000;
 
 let loader: Promise<boolean> | null = null;
 function loadMaps(key: string): Promise<boolean> {
@@ -82,8 +83,10 @@ export function google3d(key: string): Google3D {
       // heading swung the eye round the old centre (~1 km off) and the view flicked between two cameras on alternate
       // frames. So: the centre a few metres in front of the eye, that range, heading, tilt. In any order they settle on
       // one eye. (flyCameraTo with no duration left it not drawing)
-      const h = ((c.heading % 360) + 360) % 360, t = Math.max(0, Math.min(180, c.tilt)), R = RANGE;
+      const h = ((c.heading % 360) + 360) % 360, t = Math.max(0, Math.min(180, c.tilt)), R0 = (window as unknown as { __g3dRange?: number }).__g3dRange ?? RANGE;
       const hr = (h * Math.PI) / 180, tr = (t * Math.PI) / 180;
+      // looking down: the centre no more than 150 m below the eye (not deep under the ground)
+      const R = Math.cos(tr) > 0.15 ? Math.min(R0, 150 / Math.cos(tr)) : R0;
       const e = R * Math.sin(hr) * Math.sin(tr), n = R * Math.cos(hr) * Math.sin(tr), u = -R * Math.cos(tr);
       el.center = { lat: c.lat + n / 111320, lng: c.lng + e / (111320 * Math.cos((c.lat * Math.PI) / 180)), altitude: c.alt + u };
       el.range = R; el.heading = h; el.tilt = t; el.roll = 0;
