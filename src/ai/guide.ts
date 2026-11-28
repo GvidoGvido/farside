@@ -38,8 +38,12 @@ const UNDERSTAND_SYSTEM =
   "Use target for the body the question is about and near for a body the unknown thing is next to. " +
   "If the question is about a star or anything not in the list, use target none.";
 
+// Gemini Nano opened nearly every reply with "Ah, …!" or "Hello there!" unless told not to
+const PLAIN_START = "Begin directly with the answer, like a reference book: no interjection (Ah, Oh, Well), no greeting, no exclamation marks, and don't restate the question.";
+
 const ANSWER_SYSTEM =
   "You are Farside, a calm, precise guide to the night sky. Answer the stargazer's question in at most three short sentences. " +
+  PLAIN_START + " " +
   "Every number, time, position, distance and brightness must come from the facts JSON; never invent or estimate one. " +
   "For why and how questions, explain with the reference facts and well-established science, without new numbers. " +
   "If the question asks for something the facts don't cover, say plainly that you can't tell. " +
@@ -49,13 +53,15 @@ const ANSWER_SYSTEM =
   "Plain words, no markdown, no lists.";
 
 const CHAT_SYSTEM =
-  "You are Farside, a calm, knowledgeable guide talking with a stargazer about one object in their sky (looking_at in the facts). " +
-  "Answer in two to four short sentences, conversationally; 'it' means that object. " +
+  "You are Farside, a knowledgeable guide. The person has picked one thing (looking_at in the facts): a star, planet, moon, " +
+  "spacecraft, mountain, town, building or landmark, on Earth or in space. Answer their question in two to four short sentences; " +
+  "'it' means that thing. " + PLAIN_START + " " +
   "Positions, times, distances, brightness and the weather must come from the facts JSON; never invent those. " +
-  "Use the derived facts given (luminosity_suns, estimated_radius_suns, light_left and so on) and say they are estimates when they are. " +
-  "For everything else (what it looks like in binoculars or a telescope, what it is made of, how it formed, its history and the stories behind it) " +
-  "answer from well-established astronomy, and keep any numbers to widely published values. If something is genuinely unknown, say so. " +
-  "Build on the earlier turns of the conversation if there are any. Plain words, no markdown, no lists.";
+  "When the facts include derived estimates (luminosity_suns, estimated_radius_suns, light_left and so on), use them and call " +
+  "them estimates in plain words (never a field name); don't add estimates of your own. " +
+  "For everything else (its history, who built or discovered it, what it is made of, how it formed, what it looks like, the " +
+  "stories behind it) answer from what you know, keeping numbers to widely published values. If you are not sure, say so " +
+  "rather than guess. Build on the earlier turns of the conversation if there are any. Plain words, no markdown, no lists.";
 
 export type GuideOptions = { mode?: InferenceMode };
 
@@ -199,16 +205,19 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
             for await (const chunk of r.stream) {
               source = chunk.inferenceSource as Source;
               text += chunk.text();
-              on.text?.(text, source);
+              // (held back until the first words are in, so an "Ah" never flashes up before it is trimmed)
+              if (text.length > 12) on.text?.(plainStart(text), source);
             }
           } catch (e) {
             // a broken stream (seen now and then from the cloud) gets one plain retry before the no-model fallback
             if (opts.signal?.aborted) throw e;
             const r = await model.generateContent(prompt, { signal: opts.signal });
-            source = r.response.inferenceSource as Source; text = r.response.text(); on.text?.(text, source);
+            source = r.response.inferenceSource as Source; text = r.response.text();
           }
-          if (!text.trim()) throw new Error("empty answer");
-          return { value: text.trim(), source };
+          text = plainStart(text);
+          if (!text) throw new Error("empty answer");
+          on.text?.(text, source);
+          return { value: text, source };
         },
         () => {
           const text = templateAnswer(understood.value, facts, question);
@@ -221,6 +230,14 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
       return result;
     },
   };
+}
+
+/** The answer without an opening "Ah, Saturn!" / "Hello there!" the model may still add. */
+export function plainStart(t: string): string {
+  t = t.trim();
+  const m = t.match(/^(?:(?:ah|oh|ooh|well|hello there|hi there|hello|great question|good question)\b(?:[^.!?\n]{0,60}!|[,.!])\s*)+/i);
+  if (m && t.length > m[0].length) { t = t.slice(m[0].length); t = t[0].toUpperCase() + t.slice(1); }
+  return t;
 }
 
 export const CARD_SYSTEM =
