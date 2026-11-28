@@ -49,7 +49,8 @@ export function wikiFor(name: string, lat: number, lon: number, big = false): Pr
 
 /** The first sentence or two of an article, short enough for a branch. */
 export function lead(extract: string, max = 170) {
-  const parts = extract.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+(\s|$)/g) ?? [extract];
+  // sentences end at . ! ? followed by a space and a capital (not inside "829.8 m" or "St. Peter's"... mostly)
+  const parts = extract.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+(?=[A-Z"“‘(\d])/).map((p) => p + " ");
   let out = "";
   for (const s of parts) { if ((out + s).length > max && out) break; out += s; }
   return out.trim().length > max + 60 ? `${out.slice(0, max).replace(/\s+\S*$/, "")}…` : out.trim();

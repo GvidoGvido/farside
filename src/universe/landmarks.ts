@@ -18,6 +18,8 @@ export type Landmark = {
   lat: number; lon: number; x: number; z: number;
   /** Height of its top above sea level (a peak's summit; ground plus a typical height for towns and buildings). */
   top: number; ground: number; elevation?: number;
+  /** A building's own height (m, foot to roof), where its outline is known. */
+  height?: number;
   distM: number; bearing: number; /** degrees above (or below) your horizon, Earth's curvature included */ alt: number;
   visible: boolean;
 };
@@ -105,7 +107,8 @@ export function landmarkPriority(l: Landmark) {
   const near = Math.max(0, 1 - l.distM / 60000);
   if (l.kind === 'peak') return 600 + Math.min(60, (l.elevation ?? 0) / 60) + near * 30 + Math.max(0, l.alt) * 4;
   if (l.kind === 'place') return l.sub === 'city' ? 670 : l.sub === 'town' ? 630 : 585 + near * 20;
-  return 560 + near * 60;
+  // a tall building (a dome, a tower, a castle over the roofs) is what you'd point out on a city's skyline
+  return 560 + near * 60 + ((l.height ?? 0) > 40 ? 120 : 0);
 }
 
 export const fmtDist = (m: number) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : m < 10000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 1000)} km`);

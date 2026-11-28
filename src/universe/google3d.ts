@@ -19,7 +19,32 @@ export type Google3D = {
   setShown(on: boolean): void;
   /** CSS filter for the hour (Farside's canvas darkens it further at night with its own layer). */
   setFilter(f: string): void;
+  /** Farside draws Google's frame itself: the viewer's own element still renders, unseen. */
+  setVeiled(on: boolean): void;
+  /** Google's own drawn frame (its canvas, kept readable), to tell its sky from its buildings pixel by pixel; null if
+   *  it couldn't be found. */
+  readonly frame: HTMLCanvasElement | null;
 };
+
+// Google's viewer draws into a canvas inside a closed shadow root. Farside finds it as it is created and asks for its
+// drawing to be kept after each frame, so its pixels can be read: where Google shows its own sky, Farside's sky goes,
+// and every building keeps its own outline (Farside's outline from open data never quite matched Google's: slabs and
+// steps of the wrong sky around the towers).
+const made: HTMLCanvasElement[] = [];
+let hooked = false;
+function hookCanvases() {
+  if (hooked) return; hooked = true;
+  const get = HTMLCanvasElement.prototype.getContext as (this: HTMLCanvasElement, t: string, o?: object) => RenderingContext | null;
+  (HTMLCanvasElement.prototype as unknown as { getContext: typeof get }).getContext = function (this: HTMLCanvasElement, t: string, o?: object) {
+    if (/webgl/.test(t) && this.getRootNode() !== document && !made.includes(this)) { made.push(this); o = { ...(o ?? {}), preserveDrawingBuffer: true }; }
+    return get.call(this, t, o);
+  };
+}
+function googleCanvas(): HTMLCanvasElement | null {
+  let best: HTMLCanvasElement | null = null;
+  for (const c of made) if (c.isConnected && c.getRootNode() !== document && c.width > 200 && (!best || c.width * c.height > best.width * best.height)) best = c;
+  return best;
+}
 
 /** Metres from the eye to the orbit centre the viewer's camera is set by. About Google's own: the viewer loads detail for
  *  what it takes to be in focus, and with a centre 10 m off it was slow to sharpen the distance. */
@@ -44,6 +69,7 @@ function loadMaps(key: string): Promise<boolean> {
 export function google3d(key: string): Google3D {
   let ok = false, failed = false, steady = false, el: Map3D | null = null, jumpAt = performance.now(), stillSince = performance.now();
   let last = { lat: NaN, lng: NaN, alt: NaN, heading: NaN, tilt: NaN, fov: NaN };
+  hookCanvases();
   const box = document.createElement('div');
   box.id = 'g3d';
   box.style.cssText = 'position:fixed;inset:0;z-index:0;pointer-events:none;visibility:hidden;';
@@ -92,6 +118,8 @@ export function google3d(key: string): Google3D {
       el.range = R; el.heading = h; el.tilt = t; el.roll = 0;
       el.fov = Math.max(5, Math.min(80, c.fov));
     },
+    get frame() { return el && ok && !failed ? googleCanvas() : null; },
+    setVeiled(on) { const o = on ? '0' : ''; if (box.style.opacity !== o) box.style.opacity = o; },
     setShown(on) { box.style.visibility = on ? 'visible' : 'hidden'; },
     setFilter(f) { if (box.style.filter !== f) box.style.filter = f; },
   };

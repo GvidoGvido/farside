@@ -258,6 +258,13 @@ export function cardAnswer(question: string, o: Record<string, unknown>): string
   if (/\b(hot|temperature|colou?r|blue|red|white)\b/.test(s) && has("surface_temperature_K")) out.push(`Its surface is about ${o.surface_temperature_K} K, which is why it looks ${o.colour}.`);
   if (/\b(bright|brightness|magnitude)\b/.test(s) && has("magnitude")) out.push(`It shines at magnitude ${o.magnitude}.`);
   if (/\b(high|tall|height|elevation|altitude)\b/.test(s) && has("elevation_m")) out.push(`${name} rises to ${o.elevation_m} m above sea level.`);
+  if (/\b(high|tall|height|big)\b/.test(s) && !has("elevation_m")) {
+    // a building's height, as its article gives it
+    const w = (o.wikipedia as { summary?: string } | undefined)?.summary ?? "";
+    const m = w.match(/\b((?:total|roof|architectural|pinnacle)\s+)?height of ([\d,]+(?:\.\d+)?)\s?(?:m|metres|meters)\b/i) ?? w.match(/\b([\d,]+(?:\.\d+)?)\s?(?:m|metres|meters)\s*(?:\([^)]*\)\s*)?(?:tall|high)\b/i);
+    // (only as published: the building data's outlines stop at the roof, below domes and spires)
+    if (m) out.push(`${name} stands ${m[m.length - 1]} m tall.`);
+  }
   if (/\b(which way|direction|where)\b/.test(s) && has("direction") && !out.some((x) => x.includes(String(o.now)))) out.push(`It lies to the ${o.direction}.`);
   return out.length ? out.join(" ") : null;
 }

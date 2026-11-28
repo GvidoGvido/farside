@@ -257,11 +257,72 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   // With Google's 3D Maps behind the canvas: the canvas's alpha, clear where the ground is (Google's world shows), opaque
   // over the sky (Farside's sky, stars and clouds cover Google's own); colour left as drawn
   const alphaMat = new THREE.ShaderMaterial({
-    uniforms: { uMap: { value: out.texture }, uK: { value: 0 }, uSkyOpaque: { value: 1 }, uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) } },
+    uniforms: { uMap: { value: out.texture }, uK: { value: 0 }, uSkyOpaque: { value: 1 }, uPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, uG: { value: null as THREE.Texture | null }, uKey: { value: 0 }, uGPx: { value: new THREE.Vector2(1 / 1280, 1 / 720) }, uLut: { value: null as THREE.Texture | null }, uLutOn: { value: 0 }, uF: { value: new THREE.Vector4(1, 1, 0, 1) }, uInvProj: { value: comp.uniforms.get('uInvProj')!.value }, uCamWorld: { value: comp.uniforms.get('uCamWorld')!.value } },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-    fragmentShader: `uniform sampler2D uMap; uniform float uK, uSkyOpaque; uniform vec2 uPx; varying vec2 vUv;
+    fragmentShader: `uniform sampler2D uMap, uG, uLut; uniform float uK, uSkyOpaque, uKey, uLutOn; uniform vec2 uPx, uGPx; uniform mat4 uInvProj, uCamWorld; varying vec2 vUv;
+      // Google's own sky in its drawn frame: a smooth gradient of clear blue (darker overhead, paler to the horizon; never
+      // a cloud), so a pixel is its sky where the colour is that blue and doesn't change from the pixels beside it (along
+      // at least one way: an edge of a roof is still smooth along the roof). Teal glass and the sea are greener; walls,
+      // windows and trees are textured.
+      float gSky(vec2 uv){
+        vec3 c = texture2D(uG, uv).rgb;
+        vec3 u = texture2D(uG, uv + vec2(0.0, uGPx.y)).rgb, d = texture2D(uG, uv - vec2(0.0, uGPx.y)).rgb;
+        vec3 l = texture2D(uG, uv - vec2(uGPx.x, 0.0)).rgb, r = texture2D(uG, uv + vec2(uGPx.x, 0.0)).rgb;
+        vec3 dv = abs(u - c) + abs(d - c), dh = abs(l - c) + abs(r - c);
+        float rough = min(max(dv.r, max(dv.g, dv.b)), max(dh.r, max(dh.g, dh.b)));
+        float blue = smoothstep(0.18, 0.26, c.b - c.r) * smoothstep(0.32, 0.24, c.g - c.r) * smoothstep(0.12, 0.17, c.r) * step(c.g, c.b);
+        float k = blue * (1.0 - smoothstep(0.02, 0.045, rough));
+        // and the colour of Google's sky at this height above the horizon, as measured in this very frame (glass
+        // mirroring the sky is a paler or deeper blue than the sky beside it)
+        if (uLutOn > 0.5) {
+          vec4 v = uInvProj * vec4(uv * 2.0 - 1.0, 1.0, 1.0); vec3 dir = normalize((uCamWorld * vec4(v.xyz / v.w, 0.0)).xyz);
+          vec3 ref = texture2D(uLut, vec2((degrees(asin(clamp(dir.y, -1.0, 1.0))) + 20.0) / 110.0, 0.5)).rgb;
+          vec3 e = abs(c - ref); k *= 1.0 - smoothstep(0.035, 0.07, max(e.r, max(e.g, e.b)));
+        }
+        return k;
+      }
+      // the hour's grade of Google's daylight photograph, as the CSS filter did on its own element: brightness, saturate,
+      // hue-rotate, contrast (in that order, on display values)
+      uniform vec4 uF;
+      vec3 gFilter(vec3 c){
+        c = clamp(c * uF.x, 0.0, 1.0);
+        float s = uF.y; c = clamp(mat3(0.213 + 0.787 * s, 0.213 - 0.213 * s, 0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.715 + 0.285 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0.072 - 0.072 * s, 0.072 + 0.928 * s) * c, 0.0, 1.0);
+        float h = uF.z, co = cos(h), si = sin(h);
+        mat3 hr = mat3(0.213 + co * 0.787 - si * 0.213, 0.213 - co * 0.213 + si * 0.143, 0.213 - co * 0.213 - si * 0.787,
+                       0.715 - co * 0.715 - si * 0.715, 0.715 + co * 0.285 + si * 0.140, 0.715 - co * 0.715 + si * 0.715,
+                       0.072 - co * 0.072 + si * 0.928, 0.072 - co * 0.072 - si * 0.283, 0.072 + co * 0.928 + si * 0.072);
+        c = clamp(hr * c, 0.0, 1.0);
+        return clamp((c - 0.5) * uF.w + 0.5, 0.0, 1.0);
+      }
       void main(){
         float T = texture2D(uMap, vUv).a, sky = smoothstep(0.0005, 0.003, T);
+        if (uKey > 0.5) {
+          // Farside's sky drawn down to the land (its buildings left out), Google's buildings cut from it by Google's own
+          // pixels: each tower keeps its exact outline, the sky and the clouds meet it without a margin
+          float S = sky * gSky(vUv);
+          float cov = mix(clamp(1.0 - T, 0.0, 1.0), 1.0, uSkyOpaque) * S, haze = clamp(-T, 0.0, 1.0);
+          // drawn here (not shown through from behind): its frame and the outline cut from it are always the same frame
+          // (shown behind, the cut lagged a frame and Google's own sky flashed down one side of every tower as you turned)
+          float A = mix(1.0, cov + (1.0 - sky) * haze, uK), m = mix(1.0, mix(1.0, cov, sky), uK);
+          vec3 own = gFilter(texture2D(uG, vUv).rgb) * (1.0 - A);
+          // Google's sky below Farside's outline of the land (a far shore or ridge a little lower in Google's world): the
+          // sky just above it continued down, so no strip of Google's own sky shows along the horizon
+          float S2 = 0.0; vec3 above = vec3(0.0);
+          if (sky < 0.5) {
+            float gs = gSky(vUv);
+            if (gs > 0.01) for (int k = 1; k <= 12; k++) {
+              vec2 q = vUv + vec2(0.0, float(k) * 3.0 * uPx.y);
+              vec4 t = texture2D(uMap, q);
+              if (S2 < 0.001 && t.a > 0.003) {
+                float sq = gSky(q), cq = mix(clamp(1.0 - t.a, 0.0, 1.0), 1.0, uSkyOpaque) * sq;
+                above = gFilter(texture2D(uG, q).rgb) * (1.0 - mix(1.0, cq, uK)) + t.rgb * uK * mix(1.0, cq, uK);
+                S2 = gs * sq;
+              }
+            }
+          }
+          gl_FragColor = vec4(mix(own, above, S2), m * (1.0 - S2));
+          return;
+        }
         // by day the clouds only, fading out toward any building or hill (cut hard at an outline only close to Google's,
         // they read as grey slabs between the towers); at night the whole sky
         // (only just above a roofline, where a taller tower of Google's could rise into them, and fading with height: a
@@ -281,6 +342,13 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   });
   const alphaQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), alphaMat); alphaQuad.frustumCulled = false; alphaQuad.renderOrder = 12; alphaQuad.visible = false;
   quad.add(alphaQuad);
+  // drawing Google's frame itself, the canvas is opaque: its alpha set to 1 after (the colour left as it is)
+  const opaqueQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+    vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: 'void main(){ gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); }',
+    transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+    blendSrc: THREE.ZeroFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.ZeroFactor,
+  }));
+  opaqueQuad.frustumCulled = false; opaqueQuad.renderOrder = 13; opaqueQuad.visible = false; quad.add(opaqueQuad);
 
   // the city at night, drawn a second time with exact positions: sodium light pooled on streets and squares, and a
   // scatter of lit windows on walls; added in the final pass
@@ -759,6 +827,40 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   /** Google's tiles can't be had (refused, out of credit, or no answer in time): the free world everywhere instead. */
   // Google's raw tiles refused (an EEA-billed project): its 3D Maps viewer instead, for the rest of the session; the free
   // world is drawn unseen as the mask of where the ground is (and is what you see if the viewer can't be had either)
+  let gTex: THREE.Texture | null = null;
+  // Google's sky colour by height above the horizon (-20° to 90°, a bin a degree), measured from a small copy of its
+  // frame every few frames: the median of the smooth, sky-blue samples at each height
+  const LUT_N = 110, lutData = new Uint8Array(LUT_N * 4), lut = new THREE.DataTexture(lutData, LUT_N, 1);
+  lut.magFilter = lut.minFilter = THREE.LinearFilter; alphaMat.uniforms.uLut.value = lut;
+  const skyCv = document.createElement('canvas'); skyCv.width = 128; skyCv.height = 72;
+  const skyG = skyCv.getContext('2d', { willReadFrequently: true })!;
+  let lutN = 0, lutOk = false; const lutV = new THREE.Vector3();
+  function measureSky(gf: HTMLCanvasElement) {
+    const W = skyCv.width, H = skyCv.height;
+    try { skyG.drawImage(gf, 0, 0, W, H); } catch { lutOk = false; return; }
+    const d = skyG.getImageData(0, 0, W, H).data, bins: number[][][] = Array.from({ length: LUT_N }, () => []);
+    camera.updateMatrixWorld();
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const i = (y * W + x) * 4, r = d[i], g = d[i + 1], b = d[i + 2];
+      if (!(b - r > 50 && g - r < 75 && r > 35 && g <= b)) continue;
+      let rough = 0;
+      for (const j of [i - 4, i + 4, i - W * 4, i + W * 4]) rough = Math.max(rough, Math.abs(d[j] - r), Math.abs(d[j + 1] - g), Math.abs(d[j + 2] - b));
+      if (rough > 10) continue;
+      lutV.set(((x + 0.5) / W) * 2 - 1, 1 - ((y + 0.5) / H) * 2, 1).applyMatrix4(camera.projectionMatrixInverse).transformDirection(camera.matrixWorld);
+      const bin = Math.round(THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(lutV.y, -1, 1))) + 20);
+      if (bin >= 0 && bin < LUT_N) bins[bin].push([r, g, b]);
+    }
+    const med = (a: number[]) => a.sort((p, q) => p - q)[a.length >> 1];
+    const got: (number[] | null)[] = bins.map((b) => (b.length >= 3 ? [0, 1, 2].map((c) => med(b.map((p) => p[c]))) : null));
+    const idx = got.map((g, i) => (g ? i : -1)).filter((i) => i >= 0);
+    lutOk = idx.length > 0; if (!lutOk) return;
+    for (let i = 0; i < LUT_N; i++) {
+      // heights with no sky in view: the nearest measured one (the gradient flattens toward the horizon and overhead)
+      let g = got[i]; if (!g) { let n = idx[0]; for (const j of idx) if (Math.abs(j - i) < Math.abs(n - i)) n = j; g = got[n]!; }
+      lutData.set([g[0], g[1], g[2], 255], i * 4);
+    }
+    lut.needsUpdate = true;
+  }
   let g3d: Google3D | null = null, tilesRefused = false, g3dBlur = 0, sweepI = -1, sweepAt = 0, sweepH0 = 0, sweepDone = 0;
   const SWEEP_N = 8;
   const photo = () => !!g3d && g3d.ok && source === 'osm' && !opts.phone;
@@ -1127,6 +1229,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
           // an overcast day flattens and greys the light: Google's picture (taken in sunshine) too, and its blue sky in any
           // sliver where Farside's outline of the land is only close to Google's then reads as the same grey sky
           const ov = THREE.MathUtils.smoothstep(skyCover, 0.55, 0.85) * (1 - nightK);
+          (alphaMat.uniforms.uF.value as THREE.Vector4).set(gk * (1 - 0.08 * ov), (1 - 0.6 * nightK) * (1 - 0.6 * ov), (-12 * nightK * Math.PI) / 180, 1 + 0.12 * nightK - 0.12 * ov);
           g3d.setFilter(`${g3dBlur > 0.3 ? `blur(${g3dBlur.toFixed(1)}px) ` : ''}brightness(${(gk * (1 - 0.08 * ov)).toFixed(3)}) saturate(${((1 - 0.6 * nightK) * (1 - 0.6 * ov)).toFixed(2)}) hue-rotate(${(-12 * nightK).toFixed(1)}deg) contrast(${(1 + 0.12 * nightK - 0.12 * ov).toFixed(2)})`);
         } }
       cu.get('uInvProj')!.value.copy(camera.projectionMatrixInverse); cu.get('uCamWorld')!.value.copy(camera.matrixWorld);
@@ -1201,7 +1304,22 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         renderer.setRenderTarget(cityRT); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera);
         scene.overrideMaterial = null; skyMesh.visible = true;
       }
+      // Google's own frame, to cut its buildings out of Farside's sky by its pixels (see alphaMat): Farside's buildings
+      // then left out of the sky's render, so the sky and clouds reach down to the land behind every tower
+      const gf = photo() && !(window as unknown as { __noKey?: boolean }).__noKey ? g3d!.frame : null, keyed = !!gf && !!osm;
+      if (gf) {
+        if (!gTex || gTex.image !== gf) { gTex?.dispose(); gTex = new THREE.Texture(gf); gTex.minFilter = gTex.magFilter = THREE.LinearFilter; gTex.generateMipmaps = false; }
+        gTex.needsUpdate = true; alphaMat.uniforms.uG.value = gTex; (alphaMat.uniforms.uGPx.value as THREE.Vector2).set(1 / Math.max(1, gf.width), 1 / Math.max(1, gf.height));
+      }
+      alphaMat.uniforms.uKey.value = keyed ? 1 : 0; opaqueQuad.visible = keyed && alphaQuad.visible;
+      alphaMat.blendSrc = keyed ? THREE.OneFactor : THREE.ZeroFactor; alphaMat.blendDst = keyed ? THREE.SrcAlphaFactor : THREE.SrcColorFactor;
+      g3d?.setVeiled(keyed);
+      if (keyed && ++lutN % 10 === 1) measureSky(gf!);
+      alphaMat.uniforms.uLutOn.value = keyed && lutOk ? 1 : 0;
+      const hid: THREE.Object3D[] = [];
+      if (keyed) osm!.group.traverse((m) => { if (m.name === 'osm-buildings' && m.visible) { m.visible = false; hid.push(m); } });
       composer.render();
+      for (const m of hid) m.visible = true;
       renderer.toneMappingExposure = prev.exp; renderer.toneMapping = prev.tm; renderer.autoClear = prev.auto; renderer.xr.enabled = prev.xr; renderer.shadowMap.autoUpdate = prev.sm;
       renderer.setRenderTarget(prev.target); renderer.setClearColor(prevClear, prevAlpha);
       quadMat.uniforms.uK.value = k; alphaMat.uniforms.uK.value = k; (alphaMat.uniforms.uPx.value as THREE.Vector2).set(1 / Math.max(1, size.x), 1 / Math.max(1, size.y));
@@ -1217,6 +1335,25 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       }
     },
     hideCredit() { credit.hidden = true; },
+    /** The height (m, foot to roof) of the building at a point in the local frame (x east, z south): the one whose
+     *  outline holds it, else the nearest within 25 m; null if none is known there. */
+    buildingHeightAt(x: number, z: number): number | null {
+      if (!osm) return null;
+      let best: number | null = null, bestD = 25;
+      for (const b of osm.buildings) {
+        const P = b.pts; let inside = false, x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+          const a = P[i], c = P[j];
+          if ((a.z > z) !== (c.z > z) && x < ((c.x - a.x) * (z - a.z)) / (c.z - a.z) + a.x) inside = !inside;
+          x0 = Math.min(x0, a.x); x1 = Math.max(x1, a.x); z0 = Math.min(z0, a.z); z1 = Math.max(z1, a.z);
+        }
+        const h = b.top - b.base;
+        if (inside) { if (best === null || bestD > 0 || h > best) { best = h; bestD = 0; } continue; }
+        const d = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1));
+        if (d < bestD) { bestD = d; best = h; }
+      }
+      return best;
+    },
     /** A direction to face on arrival (straight ahead was a wall close by), once; null otherwise. */
     takeOpenDir() { const d = openWant; openWant = null; return d; },
     get tiles() { return tiles; }, cityMat,

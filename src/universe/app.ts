@@ -7,7 +7,7 @@ import { backdrop, type Backdrop } from './backdrop.js';
 import { weatherClouds } from './weather-clouds.js';
 import { getForecast, classify, trend, hourAt, lowBaseKm, type Forecast } from '../engine/weather';
 import { savedForecastNear } from '../app/offline';
-import { findLandmarks, dirFor, landmarkPriority, fmtDist, type Landmark } from './landmarks.js';
+import { findLandmarks, dirFor, landmarkPriority, fmtDist, angleTo, type Landmark } from './landmarks.js';
 import { position as enginePos } from '../engine/sky';
 import { createSystem, VisibilityState, type World } from '@iwsdk/core';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
@@ -336,9 +336,17 @@ export class ParallaxSystem extends createSystem({}) {
     findLandmarks(ctx.obs.lat, ctx.obs.lon, tr).then((list) => {
       // you travelled while they were being found: these belong to the place you left
       if (from !== this.earthAt) return;
+      // a landmark that is a building (a tower, a cathedral, a stadium): its real height from the building data, so its
+      // label sits up on it and the view turns to the tower, not to its foot
+      for (const l of list) {
+        if (l.kind !== 'landmark' || l.distM > 6000) continue;
+        const h = this.bd?.buildingHeightAt(l.x, l.z) ?? null;
+        if (h && h > 12) { l.height = Math.round(h); l.top = l.ground + h * (h > 60 ? 0.6 : 1); l.alt = angleTo(tr.eyeY, l.top, l.distM); }
+      }
       this.lmKey = key; this.landmarks = list;
       // label what you can see: every town and peak in view, landmarks only nearby, at most ~120 on the horizon
-      const shown = list.filter((l) => l.visible && (l.kind !== 'landmark' || l.distM < 2500)).sort((a, b) => landmarkPriority(b) - landmarkPriority(a)).slice(0, 120);
+      // (a tall one, a dome or a tower over the roofs, further off too)
+      const shown = list.filter((l) => l.visible && (l.kind !== 'landmark' || l.distM < 2500 || (l.distM < 6000 && (l.height ?? 0) > 40))).sort((a, b) => landmarkPriority(b) - landmarkPriority(a)).slice(0, 120);
       this.annot.setLandmarks(shown.map((l) => {
         const d = dirFor(l.bearing, l.alt);
         return { id: l.id, text: l.kind === 'peak' && l.elevation ? `${l.name} ${Math.round(l.elevation)}` : l.name, dir: new THREE.Vector3(d.x, d.y, d.z), prio: landmarkPriority(l), target: { kind: 'landmark' as const, lm: l } };
