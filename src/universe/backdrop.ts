@@ -16,7 +16,7 @@ import { Ellipsoid, Geodetic, STBNLoader, DataTextureLoader, parseUint8Array, ra
 import { TilesRenderer } from '3d-tiles-renderer';
 import { GoogleCloudAuthPlugin, GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { buildingMesh, drop, osmWorld, type OsmWorld } from './osm-world';
+import { buildingMesh, drop, osmWorld, type Building, type OsmWorld } from './osm-world';
 import { FACADE_GLSL, facadeMaterial } from './facade';
 import { loadTrees, treeMeshes } from './trees';
 import { google3d, type Google3D } from './google3d';
@@ -827,6 +827,44 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   /** Google's tiles can't be had (refused, out of credit, or no answer in time): the free world everywhere instead. */
   // Google's raw tiles refused (an EEA-billed project): its 3D Maps viewer instead, for the rest of the session; the free
   // world is drawn unseen as the mask of where the ground is (and is what you see if the viewer can't be had either)
+  // Is a sight line blocked by one of the free world's buildings? Walked along the line over a grid of their outlines
+  // (casting rays at every triangle of the town's meshes, three times a frame for the labels, took 85% of the time)
+  let bGrid: { n: number; cells: Map<number, Building[]> } | null = null;
+  const CELL = 40, cellKey = (i: number, j: number) => i * 100003 + j;
+  const toB = new THREE.Matrix4(), bo = new THREE.Vector3(), bd = new THREE.Vector3();
+  function blockedByBuilding(origin: THREE.Vector3, dir: THREE.Vector3, far: number) {
+    if (!osm) return false;
+    const list = osm.buildings;
+    if (!bGrid || bGrid.n !== list.length) {
+      const cells = new Map<number, Building[]>();
+      for (const b of list) {
+        let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+        for (const q of b.pts) { x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); z0 = Math.min(z0, q.z); z1 = Math.max(z1, q.z); }
+        for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) {
+          const k = cellKey(i, j); let c = cells.get(k); if (!c) cells.set(k, (c = [])); c.push(b);
+        }
+      }
+      bGrid = { n: list.length, cells };
+    }
+    // into the buildings' own frame (the meshes' vertices are their outlines and heights)
+    let mesh: THREE.Object3D | null = null; osm.group.traverse((o) => { if (!mesh && o.name === 'osm-buildings') mesh = o; });
+    if (!mesh) return false;
+    toB.copy((mesh as THREE.Object3D).matrixWorld).invert();
+    bo.copy(origin).applyMatrix4(toB); bd.copy(dir).transformDirection(toB);
+    // (not the landmark's own building: a basilica 200 m long stands in front of its own middle)
+    const inB = (b: Building, x: number, z: number) => { const P = b.pts; let r = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], e = P[j]; if ((a.z > z) !== (e.z > z) && x < ((e.x - a.x) * (z - a.z)) / (e.z - a.z) + a.x) r = !r; } return r; };
+    const ex = bo.x + bd.x * (far + 60), ez = bo.z + bd.z * (far + 60);
+    const step = 6, n = Math.min(Math.ceil(Math.min(far, 4000) / step), 700);
+    for (let s = 1; s <= n; s++) {
+      const t = s * step, x = bo.x + bd.x * t, y = bo.y + bd.y * t, z = bo.z + bd.z * t;
+      const c = bGrid.cells.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL))); if (!c) continue;
+      for (const b of c) {
+        if (y > b.top || y < b.base) continue;
+        if (inB(b, x, z) && !inB(b, ex, ez)) return true;
+      }
+    }
+    return false;
+  }
   let gTex: THREE.Texture | null = null;
   // Google's sky colour by height above the horizon (-20° to 90°, a bin a degree), measured from a small copy of its
   // frame every few frames: the median of the smooth, sky-blue samples at each height
@@ -1074,7 +1112,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       ray.set(eye(), d); ray.near = 0; ray.far = distM - 60;
       // Google's tiles, or (under Google's 3D Maps, or in the free world) the free world's buildings, which stand where
       // Google's do: a town's name floated on a Midtown tower
-      const h = tiles ? hitAll(ray).length > 0 : !!osm && ray.intersectObject(osm.group, true).some((x) => x.object.name === 'osm-buildings');
+      const h = tiles ? hitAll(ray).length > 0 : !!osm && blockedByBuilding(ray.ray.origin, d, distM - 60);
       ray.far = Infinity; return h;
     },
     /** True when a direction in the horizon frame is behind buildings, trees or hills. */
