@@ -31,7 +31,8 @@ export type Answer = {
   totalMs: number;
 };
 
-const LANG = [{ type: "text", languages: ["en"] }];
+// the languages Gemini Nano in Chrome reads and writes; the cloud model takes any
+const LANG = [{ type: "text", languages: ["en", "es", "ja", "de", "fr"] }];
 
 const UNDERSTAND_SYSTEM =
   "You turn a stargazer's question into a JSON action. Only output JSON that matches the schema. " +
@@ -42,7 +43,7 @@ const UNDERSTAND_SYSTEM =
 const PLAIN_START = "Begin directly with the answer, like a reference book: no interjection (Ah, Oh, Well), no greeting, no exclamation marks, and don't restate the question.";
 
 const ANSWER_SYSTEM =
-  "You are Farside, a calm, precise guide to the night sky. Answer the stargazer's question in at most three short sentences. " +
+  "You are Farside, a calm, precise guide to the night sky. Answer the stargazer's question in at most three short sentences, written in the language the question itself is in (not the language of the facts). " +
   PLAIN_START + " " +
   "Every number, time, position, distance and brightness must come from the facts JSON; never invent or estimate one. " +
   "For why and how questions, explain with the reference facts and well-established science, without new numbers. " +
@@ -54,7 +55,7 @@ const ANSWER_SYSTEM =
 
 const CHAT_SYSTEM =
   "You are Farside, a knowledgeable guide. The person has picked one thing (looking_at in the facts): a star, planet, moon, " +
-  "spacecraft, mountain, town, building or landmark, on Earth or in space. Answer their question in two to four short sentences; " +
+  "spacecraft, mountain, town, building or landmark, on Earth or in space. Answer their question in two to four short sentences, written in the language the question itself is in (not the language of the facts or of \"About …:\"); " +
   "'it' means that thing. " + PLAIN_START + " " +
   "Positions, times, distances, brightness and the weather must come from the facts JSON; never invent those. " +
   "When the facts include derived estimates (luminosity_suns, estimated_radius_suns, light_left and so on), use them and call " +
@@ -87,8 +88,6 @@ function partialAnswer(raw: string): string {
   const m = raw.match(/"answer"\s*:\s*"((?:[^"\\]|\\.)*)/); if (!m) return "";
   try { return JSON.parse(`"${m[1].replace(/\\$/, "")}"`); } catch { return m[1]; }
 }
-/** The languages Gemini Nano in Chrome takes and writes (on-device); the cloud handles any. */
-const MAP_LANG = [{ type: "text", languages: ["en", "es", "ja", "de", "fr"] }];
 
 export type GuideOptions = { mode?: InferenceMode };
 
@@ -144,7 +143,7 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
   const mapGuide: GenerativeModel = getGenerativeModel(ai, {
     mode,
     onDeviceParams: {
-      createOptions: { expectedInputs: MAP_LANG, expectedOutputs: MAP_LANG, initialPrompts: [{ role: "system", content: MAP_SYSTEM }] } as never,
+      createOptions: { expectedInputs: LANG, expectedOutputs: LANG, initialPrompts: [{ role: "system", content: MAP_SYSTEM }] } as never,
       promptOptions: { responseConstraint: mapReplyJson },
     },
     inCloudParams: {
