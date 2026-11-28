@@ -79,7 +79,7 @@ export function deepTime(onMilestone: (m: (typeof MILESTONES)[number]) => void) 
     if (key !== readKey) {
       readKey = key; if (readout) { hud.remove(readout); readout.material.map?.dispose(); readout.material.dispose(); }
       readout = label([
-        mono('Deep time', 12, COL.amber, 4), serif(big, 46, COL.white), mono(when, 12, COL.dim, 2),
+        mono('Star drift', 12, COL.amber, 4), serif(big, 46, COL.white), mono(when, 12, COL.dim, 2),
         ...(note ? [serif(note.m.title, 24, COL.amber, true), serif(note.m.sub, 18, COL.dim, true)] : pole ? [serif(`Pole star: ${pole}`, 20, COL.dim, true)] : []),
         mono('trails: each star’s path · blue coming closer · amber moving away', 9, COL.faint, 1.5),
       ], 0.25, { align: 'center', backdrop: true });

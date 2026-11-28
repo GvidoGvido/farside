@@ -264,8 +264,13 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         float T = texture2D(uMap, vUv).a, sky = smoothstep(0.0005, 0.003, T);
         // by day the clouds only, fading out toward any building or hill (cut hard at an outline only close to Google's,
         // they read as grey slabs between the towers); at night the whole sky
+        // (only just above a roofline, where a taller tower of Google's could rise into them, and fading with height: a
+        // margin all round left blobs of Google's own blue sky around every skyline under cloud or at dusk)
         float open = 1.0;
-        for (int i = 0; i < 12; i++) { float a = float(i) * 0.5236; for (int r = 1; r <= 2; r++) { vec2 d = vec2(cos(a), sin(a)) * uPx * float(r) * 9.0; open = min(open, smoothstep(0.0005, 0.003, texture2D(uMap, vUv + d).a)); } }
+        for (int k = 1; k <= 3; k++) for (int j = -1; j <= 1; j++) {
+          float s = smoothstep(0.0005, 0.003, texture2D(uMap, vUv + vec2(float(j) * 5.0, -float(k) * 5.0) * uPx).a);
+          open = min(open, mix(1.0, s, 1.0 - float(k - 1) * 0.35));
+        }
         float cov = mix(clamp(1.0 - T, 0.0, 1.0) * open, 1.0, uSkyOpaque), haze = clamp(-T, 0.0, 1.0);
         // the sky's colour scaled by how much of it covers Google's (premultiplied); over the ground, its haze and lights
         gl_FragColor = vec4(vec3(mix(1.0, mix(1.0, cov, sky), uK)), mix(1.0, sky * cov + (1.0 - sky) * haze, uK));

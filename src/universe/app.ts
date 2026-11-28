@@ -43,7 +43,7 @@ type Ctx = { world: World; data: Data; tex: Record<string, THREE.Texture>; obs: 
 let ctx: Ctx;
 export function setContext(c: Ctx) { ctx = c; }
 
-const KIND_LABEL: Record<Candidate['kind'], string> = { star: 'Star', planet: 'Planet', earth: 'Planet', moon: 'Moon', sun: 'Sun', probe: 'Spacecraft', satellite: 'Satellite', dso: 'Deep sky', exohost: 'Planetary system', comet: 'Comet', asteroid: 'Near-Earth asteroid', artifact: 'Discovery' };
+const KIND_LABEL: Record<Candidate['kind'], string> = { star: 'Star', planet: 'Planet', earth: 'Planet', moon: 'Moon', sun: 'Sun', probe: 'Spacecraft', satellite: 'Satellite', dso: 'Beyond the stars', exohost: 'Planetary system', comet: 'Comet', asteroid: 'Near-Earth asteroid', artifact: 'Discovery' };
 
 const SGR_DIR = (() => { const o = DSOS.find((x) => x.id === 'SgrA')!; return new THREE.Vector3(Math.cos(o.dec * DEG) * Math.cos(o.ra * DEG), Math.cos(o.dec * DEG) * Math.sin(o.ra * DEG), Math.sin(o.dec * DEG)); })();
 /** Width of the app's object panel on wide screens (src/app/app.css .card.obj). */
@@ -497,7 +497,7 @@ export class ParallaxSystem extends createSystem({}) {
       const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
       this.hoverRing = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 0.075), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending }));
       this.hoverRing.renderOrder = 81; this.hoverRing.visible = false; this.dock.add(this.hoverRing); }
-    const items: [string, string][] = [['space', '3D space'], ['cmb', 'First light'], ['time', 'Time-lapse'], ['epoch', 'Deep time'], ['deep', 'Deep sky'], ['room', 'Dim room'], ['ground', 'Horizon'], ['blur', 'Motion blur'], ['voice', 'Voice'], ['align', 'Re-align'], ['now', 'Live'], ['sound', 'Sound'], ['help', 'Help'], ['close', 'Close']];
+    const items: [string, string][] = [['space', '3D space'], ['cmb', 'Big Bang glow'], ['time', 'Time-lapse'], ['epoch', 'Star drift'], ['deep', 'All the stars'], ['room', 'Dim room'], ['ground', 'Horizon'], ['blur', 'Motion blur'], ['voice', 'Voice'], ['align', 'Re-align'], ['now', 'Live'], ['sound', 'Sound'], ['help', 'Help'], ['close', 'Close']];
     items.forEach(([id, text], i) => {
       const c = document.createElement('canvas'); c.width = 256; c.height = 320;
       const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
@@ -607,6 +607,8 @@ export class ParallaxSystem extends createSystem({}) {
   private skipAlign() { this.phase = 'explore'; this.say(''); this.flash('Free mode · not aligned to the real sky'); sfx.tick(); this.startTutorial(); }
 
   private now() { return new Date(Date.now() + this.timeOffset); }
+  /** The app's clock: live, or wherever a time-lapse or a jump has taken it. */
+  clock() { return this.now(); }
 
   // ------------------------------------------------------------ frame
   update(delta: number, time: number) {
@@ -1125,7 +1127,7 @@ export class ParallaxSystem extends createSystem({}) {
       [`${tap} to open it`, this.phone ? 'anywhere on the screen' : 'anywhere in the sky', this.phone ? 'Now tap to open it.' : ''],
       ['Drag to spin it', `${tap.toLowerCase()} again to close it`, this.phone ? 'Drag to spin it around. Tap to close it.' : ''],
       [`${tap} to close`, '', ''],
-      ['Ask anything below', 'or open Layers for deep sky, first light and deep time', ''],
+      ['Ask anything below', 'or open Layers for all the stars, star drift and the Big Bang glow', ''],
     ];
     if (n >= steps.length) { this.tut = -1; this.say(''); try { localStorage.setItem('px-tut', 'done'); } catch { /* blocked */ } return; } // the tour is over
     const [a, b, v] = steps[n]; this.say(a, b); if (v) narrator.hint(`line:tut-${n}${this.phone && n !== 0 ? '-phone' : ''}`); // waits for any reading to finish
@@ -1749,7 +1751,7 @@ export class ParallaxSystem extends createSystem({}) {
   }
   pressDock(id: string) {
     sfx.tick(); haptics.press();
-    if (id === 'deep') { this.deep = !this.deep; this.flash(this.deep ? `Deep sky · ${ctx.data.meta.count.toLocaleString('en-US')} stars · ${ctx.data.exo.hosts.length.toLocaleString('en-US')} planet-hosting stars` : 'Naked-eye sky'); }
+    if (id === 'deep') { this.deep = !this.deep; this.flash(this.deep ? `All the stars · ${ctx.data.meta.count.toLocaleString('en-US')} stars · ${ctx.data.exo.hosts.length.toLocaleString('en-US')} planet-hosting stars` : 'Naked-eye sky'); }
     if (id === 'align') this.startAlign();
     if (id === 'space') {
       this.unfoldTo = this.unfoldTo ? 0 : 1; this.uniAnchor.copy(this.anchor); this.shellYaw = Math.atan2(this.fwd.x, -this.fwd.z) + 0.5;
@@ -1761,10 +1763,10 @@ export class ParallaxSystem extends createSystem({}) {
     if (id === 'close') { this.dockOpen = false; this.dockAway = 0; return; }
     if (id === 'time') this.startLapse();
     if (id === 'epoch') {
-      if (!ctx.data.vel) { this.flash('Deep time needs the star-motion data, which did not load'); return; }
+      if (!ctx.data.vel) { this.flash('Star drift needs the star-motion data, which did not load'); return; }
       if (this.inspect) this.closeInspect();
       if (this.lapse) this.windBack();
-      if (this.epoch.toggle()) { sfx.swell(); haptics.swell(); narrator.play('line:epoch'); this.flash(`Deep time · every star leaves a trail along its measured path · ${ctx.world.session || this.phone ? 'pinch and drag sideways' : 'drag the dial (or scroll)'}`, 5200); }
+      if (this.epoch.toggle()) { sfx.swell(); haptics.swell(); narrator.play('line:epoch'); this.flash(`Star drift · every star leaves a trail along its measured path · ${ctx.world.session || this.phone ? 'pinch and drag sideways' : 'drag the dial (or scroll)'}`, 5200); }
       else this.flash('Back to tonight', 2600);
     }
     if (id === 'room') { const steps = [0, 0.5, 0.85, 1]; const i = steps.findIndex((v) => v >= this.roomDim - 0.01); this.roomDim = steps[(i + 1) % steps.length]; this.flash(this.roomDim === 0 ? 'Room · fully visible' : this.roomDim < 0.6 ? 'Room · dimmed' : this.roomDim < 0.99 ? 'Room · nearly dark, stars at their best' : 'Fully immersed · your room is gone, only space'); }

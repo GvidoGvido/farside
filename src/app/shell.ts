@@ -16,6 +16,7 @@ import type { Data } from "../universe/data.js";
 /** What the shell needs from Parallax's system (see the Farside app API in src/universe/app.ts). */
 type Universe = {
   inSpace: boolean;
+  clock(): Date;
   turnTo(name: string, dur?: number): boolean;
   openName(name: string): boolean;
   setSpace(on: boolean): void;
@@ -276,7 +277,7 @@ export function initShell(opts: ShellOptions) {
     // turned to where it really is in the sky, and its facts branch off it there
     if (t.kind !== "candidate" && u) { u.closeObject(); const d = u.annot.dirOf(t); if (d && mode !== "ar") u.turnToDir(d); }
     showCard(t, {
-      data: opts.data, tz, guide, landmarks: () => universe()?.landmarks ?? [],
+      data: opts.data, tz, guide, landmarks: () => universe()?.landmarks ?? [], now: () => universe()?.clock() ?? new Date(),
       observer: () => ({ lat: obs.lat, lon: obs.lon, elevationM: 0 }),
       context: weatherFacts,
       anchor: (tt) => {

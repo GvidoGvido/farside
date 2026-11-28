@@ -5,7 +5,7 @@
 // Farside's own canvas stays on top: the sky, stars, clouds and labels over it, and its free world drawn unseen as the
 // mask of where the ground is (see backdrop.ts).
 type LatLngAlt = { lat: number; lng: number; altitude: number };
-type Map3D = HTMLElement & { cameraPosition: LatLngAlt; heading: number; tilt: number; roll: number; fov: number; range: number; mode: string; defaultUIHidden: boolean; flyCameraTo?: (o: { endCamera: object; durationMillis: number }) => void };
+type Map3D = HTMLElement & { cameraPosition: LatLngAlt; center: LatLngAlt; heading: number; tilt: number; roll: number; fov: number; range: number; mode: string; defaultUIHidden: boolean; flyCameraTo?: (o: { endCamera: object; durationMillis: number }) => void };
 
 export type Google3D = {
   /** True once the viewer has loaded and drawn without an error. */
@@ -20,6 +20,9 @@ export type Google3D = {
   /** CSS filter for the hour (Farside's canvas darkens it further at night with its own layer). */
   setFilter(f: string): void;
 };
+
+/** Metres from the eye to the orbit centre the viewer's camera is set by (small: the eye barely depends on rounding) */
+const RANGE = 10;
 
 let loader: Promise<boolean> | null = null;
 function loadMaps(key: string): Promise<boolean> {
@@ -75,9 +78,15 @@ export function google3d(key: string): Google3D {
       if (!moved) return;
       stillSince = performance.now();
       last = { lat: c.lat, lng: c.lng, alt: c.alt, heading: c.heading, tilt: c.tilt, fov: c.fov };
-      // (all set within one frame: the viewer draws between frames. flyCameraTo with no duration left it not drawing)
-      el.cameraPosition = { lat: c.lat, lng: c.lng, altitude: c.alt };
-      el.heading = ((c.heading % 360) + 360) % 360; el.tilt = Math.max(0, Math.min(180, c.tilt)); el.roll = 0;
+      // The viewer keeps its camera as an orbit: a centre, a range, a heading and a tilt. Setting cameraPosition and then
+      // heading swung the eye round the old centre (~1 km off) and the view flicked between two cameras on alternate
+      // frames. So: the centre a few metres in front of the eye, that range, heading, tilt. In any order they settle on
+      // one eye. (flyCameraTo with no duration left it not drawing)
+      const h = ((c.heading % 360) + 360) % 360, t = Math.max(0, Math.min(180, c.tilt)), R = RANGE;
+      const hr = (h * Math.PI) / 180, tr = (t * Math.PI) / 180;
+      const e = R * Math.sin(hr) * Math.sin(tr), n = R * Math.cos(hr) * Math.sin(tr), u = -R * Math.cos(tr);
+      el.center = { lat: c.lat + n / 111320, lng: c.lng + e / (111320 * Math.cos((c.lat * Math.PI) / 180)), altitude: c.alt + u };
+      el.range = R; el.heading = h; el.tilt = t; el.roll = 0;
       el.fov = Math.max(5, Math.min(80, c.fov));
     },
     setShown(on) { box.style.visibility = on ? 'visible' : 'hidden'; },

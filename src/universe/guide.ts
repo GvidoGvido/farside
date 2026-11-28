@@ -243,7 +243,7 @@ export const LINES: Record<string, string> = {
   'tut-1-phone': 'Now tap, to open it.',
   'tut-2': 'Pinch, and drag, to spin it around. A quick pinch closes it.',
   'tut-2-phone': 'Drag to spin it around. Tap to close it.',
-  'tut-4': 'Glance down, and reach for the tools at your lap. Try Deep time.',
+  'tut-4': 'Glance down, and reach for the tools at your lap. Try Star drift.',
   'tut-4-phone': 'Your tools are at the bottom of the screen. Try the time-lapse.',
   help: 'Drag to look around. Click anything, a star, a planet, a peak or a town, to open it, and ask about it. Every card can take you there. Travel, at the top, goes anywhere on Earth, or out to the planets.',
   lapse: 'Watch the next ten hours of sky. The stars are fixed. It is the Earth that turns.',
@@ -256,7 +256,7 @@ export const LINES: Record<string, string> = {
   'iss-now': 'The International Space Station is passing over you right now.',
   'css-now': 'China\'s Tiangong space station is passing over you right now.',
   welcome: 'Welcome to Farside. This is where you are, all the way out. The ground around you, every peak and town named, and the real sky above it. Ask about anything you see, and go there.',
-  epoch: 'Deep time. Every star you see is moving, and so is the axis of the Earth. Drag sideways to travel up to two hundred thousand years, into the past, or the future.',
+  epoch: 'Star drift. Every star you see is moving, and so is the axis of the Earth. Drag sideways to travel up to two hundred thousand years, into the past, or the future.',
   'epoch-thuban': 'Five thousand years ago, the pole star was Thuban, in the constellation of Draco.',
   'epoch-vega-past': 'At the end of the last Ice Age, the bright star Vega marked the north.',
   'epoch-errai': 'In two thousand years, Polaris hands the pole to Errai, in Cepheus.',
@@ -279,7 +279,7 @@ export function narration(info: { kicker: string; title: string; sub?: string; s
 export function helpCard(phone: boolean) {
   const rows: [string, string][] = phone
     ? [['Point', 'Hold the phone up to the sky; it follows the real one.'], ['Aim', 'Put something in the centre ring — it locks on by itself.'], ['Tap', 'Open it. Drag to spin it. Tap again to close.'], ['Line up', 'Off a little? Drag sideways on the sky to turn north. Two fingers match the zoom.'], ['Toolbar', '3D space · horizon · time-lapse · voice · help, at the bottom.']]
-    : [['Look', 'Drag to look around; scroll to zoom. What sits in the middle locks on by itself.'], ['Open', 'Click anything: a star, planet, peak, town or landmark. Its facts branch off it, and you can ask about it.'], ['Travel', 'Every card can take you there. Or use Travel at the top: any place on Earth by name, or out to the planets.'], ['Here · Space', 'Here is where you stand. Space is the universe to scale: scroll to fly, drag to steer.'], ['Ask', 'The bar at the bottom: what you can see, the weather, or “take me to Zermatt”.'], ['Layers', 'Deep sky, clouds, deep time, a time-lapse, and Save this place for use with no signal.']];
+    : [['Look', 'Drag to look around; scroll to zoom. What sits in the middle locks on by itself.'], ['Open', 'Click anything: a star, planet, peak, town or landmark. Its facts branch off it, and you can ask about it.'], ['Travel', 'Every card can take you there. Or use Travel at the top: any place on Earth by name, or out to the planets.'], ['Here · Space', 'Here is where you stand. Space is the universe to scale: scroll to fly, drag to steer.'], ['Ask', 'The bar at the bottom: what you can see, the weather, or “take me to Zermatt”.'], ['Layers', 'All the stars, clouds, star drift, a time-lapse, and Save this place for use with no signal.']];
   // lay out once on a scratch canvas to find the height the text needs, then draw at exactly that size (nothing cut off)
   const W0 = 1000;
   const layout = (g: CanvasRenderingContext2D, W: number, draw: boolean) => {

@@ -250,6 +250,9 @@ export function cardAnswer(question: string, o: Record<string, unknown>): string
     if (has("distance_light_years")) out.push(`${name} is about ${o.distance_light_years} light-years away${has("light_left") ? `; the light you see left it ${o.light_left}` : ""}.`);
     else if (has("distance")) out.push(`${name} is ${o.distance} away${has("light_travel_time") ? `; its light takes ${o.light_travel_time} to reach you` : ""}.`);
   }
+  if (/\b(pass|passes|over|overhead|next)\b/.test(s) && has("next_pass")) out.push(`Next pass: ${o.next_pass}.`);
+  if (/\b(fast|speed|quick)\b/.test(s) && has("speed_kmh")) out.push(`${name} is doing ${Number(o.speed_kmh).toLocaleString("en-US")} km/h: once round the Earth every ${o.minutes_per_orbit} minutes.`);
+  if (/\b(high|height|altitude)\b/.test(s) && has("height_km")) out.push(`It orbits ${o.height_km} km above the ground.`);
   if (/\b(big|size|large|huge|radius|wide|compared?)\b/.test(s) && has("estimated_radius_suns"))
     out.push(`It is roughly ${o.estimated_radius_suns} times as wide as the Sun and gives off about ${o.luminosity_suns} times its light (estimates from its brightness and colour).`);
   if (/\b(hot|temperature|colou?r|blue|red|white)\b/.test(s) && has("surface_temperature_K")) out.push(`Its surface is about ${o.surface_temperature_K} K, which is why it looks ${o.colour}.`);

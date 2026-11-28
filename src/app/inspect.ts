@@ -17,11 +17,15 @@ import { meansHere, travelRequest } from "./travel-intent";
 import { bodyOnHorizon, skyOver } from "./horizon";
 import type { Landmark } from "../universe/landmarks";
 import { placeTz } from "../engine/place-tz";
+import { loadSats, satTopo, satAltitudeKm, satSpeed, altAz, type Sat } from "../universe/astro.js";
+import { nextPass } from "../universe/passes.js";
 
 type Guide = ReturnType<typeof createGuide>;
 export type Anchor = { x: number; y: number; r: number; ring: number };
 export type CardContext = {
   data: Data; observer: () => Observer; guide: Guide; tz: string;
+  /** the app's clock (it can run ahead: a time-lapse, a jump to the next pass) */
+  now?: () => Date;
   /** the named places on your horizon (peaks, towns, landmarks), for tying the sky to the map */
   landmarks?: () => Landmark[];
   /** extra facts for the AI (the weather) */
@@ -98,8 +102,8 @@ type Card = {
 const starColour = (t: number) => t > 25000 ? "blue" : t > 10000 ? "blue-white" : t > 7500 ? "white" : t > 6000 ? "yellow-white" : t > 5200 ? "yellow" : t > 3700 ? "orange" : "red";
 
 /** Builds a card's content (shown immediately), its branches, and the facts the AI will use. */
-export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "observer" | "tz" | "landmarks">): Card | null {
-  const obs = ctx.observer(), now = new Date(), tz = placeTz(obs.lat, obs.lon), lms = ctx.landmarks?.() ?? [], hm = (d: Date) => time(d, tz);
+export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "observer" | "tz" | "landmarks" | "now">): Card | null {
+  const obs = ctx.observer(), now = ctx.now?.() ?? new Date(), tz = placeTz(obs.lat, obs.lon), lms = ctx.landmarks?.() ?? [], hm = (d: Date) => time(d, tz);
   const where = (alt: number, az: number) => (alt > 0 ? `${r1(alt)}° above ${compass(az)}` : `below the horizon (${compass(az)})`);
 
   if (t.kind === "candidate" && (SOLAR_SYSTEM as readonly string[]).includes(t.cand.name)) {
@@ -264,11 +268,37 @@ export function cardFor(t: AnnotationTarget, ctx: Pick<CardContext, "data" | "ob
       facts: { object: l.name, kind: kind.toLowerCase(), elevation_m: l.elevation ? Math.round(l.elevation) : undefined, distance: dist, direction: dir, now: `${dir}, ${angle}`, visible_from_here: l.visible, sky_over_it: above.map((a) => `${a.k}: ${a.v}`), source: "OpenStreetMap" } };
   }
 
+  if (t.kind === "candidate" && t.cand.kind === "satellite") {
+    const c = satCard(t.cand.name, t.cand.index, ctx.data, now, obs, hm, where);
+    if (c) return c;
+  }
   if (t.kind === "candidate") {
     return { kicker: t.cand.kind === "satellite" ? "Satellite" : t.cand.kind, title: t.cand.name, subtitle: t.cand.sub, stats: [], branches: [],
       suggest: ["When does it pass over next?", "How fast is it going?"], facts: { object: t.cand.name, kind: t.cand.kind } };
   }
   return null;
+}
+
+// ---------------------------------------------------------------- satellites
+const STATION: Record<string, string> = { ISS: "International Space Station", CSS: "Tiangong space station" };
+let satList: Sat[] | null = null;
+/** A satellite's card from its orbit (two-line elements): where it is now, its height and speed, the next pass. */
+function satCard(name: string, index: number, data: Data, now: Date, obs: Observer, hm: (d: Date) => string, where: (alt: number, az: number) => string): Card | null {
+  satList ??= loadSats(data.tle);
+  const s = satList[index]; if (!s) return null;
+  const o = { lat: obs.lat, lon: obs.lon, label: '', source: 'default' as const };
+  const v = satTopo(s, now, o), h = satAltitudeKm(s, now), sp = satSpeed(s, now);
+  if (!v || h === null || sp === null) return null;
+  const aa = altAz(v.clone().normalize(), now, o), km = Math.round(v.length());
+  const p = nextPass(s, now, o, 24 * 60);
+  const pass = !p ? "none above 10° in the next day" : p.rise <= now ? `now: ${p.riseDir} to ${p.setDir}, ${Math.round(p.maxAlt)}° up at most` : `${hm(p.rise)}, ${p.riseDir} to ${p.setDir}, ${Math.round(p.maxAlt)}° up at most${p.visible ? ", sunlit against a dark sky" : ""}`;
+  const kmh = Math.round((sp * 3600) / 100) * 100, lap = Math.round((2 * Math.PI * (6371 + h)) / sp / 60);
+  const full = STATION[name] ?? name;
+  const stats: [string, string][] = [["Now", where(aa.alt, aa.az)], ["Distance", `${km.toLocaleString("en-US")} km`], ["Height", `${Math.round(h)} km above the ground`], ["Speed", `${kmh.toLocaleString("en-US")} km/h`], ["Once round", `${lap} min`], ["Next pass", pass]];
+  return { kicker: "Satellite · live orbit", title: full, subtitle: full === name ? undefined : name, stats,
+    branches: [{ k: "Height", v: `${Math.round(h)} km` }, { k: "Speed", v: `${kmh.toLocaleString("en-US")} km/h` }, { k: "Once round the Earth", v: `${lap} min` }],
+    suggest: ["When does it pass over next?", "How fast is it going?", "How high is it?"],
+    facts: { object: full, kind: "satellite", now: where(aa.alt, aa.az), distance: `${km} km`, height_km: Math.round(h), speed_kmh: kmh, minutes_per_orbit: lap, next_pass: pass, source: "live orbital elements (CelesTrak)" } };
 }
 
 // ---------------------------------------------------------------- the branches (leader lines in the sky)
