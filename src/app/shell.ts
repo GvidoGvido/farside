@@ -8,6 +8,7 @@ import { dirFor, type Landmark } from "../universe/landmarks";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
 import { showCard, closeCard, askOnOpen, type Anchor } from "./inspect";
 import { arrive } from "./veil";
+import { createMap } from "./map";
 import { meansHere, travelRequest } from "./travel-intent";
 import { classify, hourAt, totalCover, trend, type Forecast } from "../engine/weather";
 import type { AnnotationTarget } from "../universe/annotate.js";
@@ -24,7 +25,9 @@ type Universe = {
   screenMode(): void;
   objectOnScreen(): Anchor | null;
   closeObject(): void;
-  turnToDir(dir: unknown): boolean;
+  turnToDir(dir: unknown, dur?: number): boolean;
+  heading(): number | null;
+  setFov(f: number): void;
   pick(t: AnnotationTarget): void;
   landmarks: Landmark[];
   annot: {
@@ -59,8 +62,10 @@ function weatherFacts(): Record<string, unknown> | undefined {
 
 /** Travel on Earth: you land at a place, your surroundings are built there and the sky re-forms over it. */
 let home: Obs | null = null;
+let map: ReturnType<typeof createMap> | null = null;
 async function landAt(lat: number, lon: number, label: string) {
   const v = universe(), obs = shellObs!;
+  map?.hide();
   if (!home) home = { lat: obs.lat, lon: obs.lon, label: obs.label };
   closeCard(); v?.closeObject(); if (v?.inSpace) v.setSpace(false);
   Object.assign(obs, { lat, lon, label, source: "travel" });
@@ -157,6 +162,40 @@ export function initShell(opts: ShellOptions) {
   };
   showWhere(); setInterval(showWhere, 1000);
   const { obs } = opts;
+
+  // ---------------------------------------------------------------- the map (zoom out past the widest view, Map, or M)
+  map = createMap({
+    here: () => ({ lat: obs.lat, lon: obs.lon, label: obs.label }),
+    heading: () => (mapFrom ?? universe()?.heading() ?? null),
+    landmarks: () => universe()?.landmarks ?? [],
+    go: (lat, lon, label) => { mapFrom = null; void landAt(lat, lon, label); },
+    look: (lm) => {
+      const u = universe(); if (!u) return;
+      closeCard(); u.closeObject(); $("cards").replaceChildren();
+      u.pick({ kind: "landmark", lm } as AnnotationTarget);
+      if (mode !== "ar") u.turnToDir(dirFor(lm.bearing, lm.alt));
+    },
+    save: () => document.querySelector<HTMLButtonElement>('#tools [data-id="save"]')?.click(),
+    // down from the map: looking out again the way you were facing
+    back: () => { const u = universe(); if (u && mapFrom !== null) { u.setFov(60); u.turnToDir(dirFor(mapFrom, 6), 1.1); } mapFrom = null; },
+  });
+  // rising to the map: you look down at the ground where you stand, and the map takes over from there
+  let mapFrom: number | null = null;
+  const showMap = () => {
+    const u = universe(); if (mode === "ar" || map!.open) return;
+    closeCard(); u?.closeObject(); $("reply").replaceChildren(); document.body.classList.remove("asking");
+    if (u?.inSpace) { u.setSpace(false); mode = "sky"; void map!.show(); return; }
+    mapFrom = u?.heading() ?? null;
+    if (u && mapFrom !== null && u.turnToDir(dirFor(mapFrom, -80), 0.7)) setTimeout(() => void map!.show(), 520);
+    else void map!.show();
+  };
+  $("map-btn").onclick = () => (map!.open ? map!.close() : showMap());
+  addEventListener("farside:map", showMap);
+  addEventListener("keydown", (e) => {
+    const t = e.target as HTMLElement | null;
+    if (e.key !== "m" || e.metaKey || e.ctrlKey || e.altKey || (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) return;
+    if (map!.open) map!.close(); else showMap();
+  });
   if (!opts.phone) $("appbar").querySelector<HTMLButtonElement>('[data-mode="ar"]')!.hidden = true;
   if (!document.body.classList.contains("ar")) { const go = () => { const u = universe(); if (u) u.screenMode(); else setTimeout(go, 200); }; go(); }
 
@@ -166,6 +205,7 @@ export function initShell(opts: ShellOptions) {
       if (!(await opts.startAR())) return;
       document.body.classList.add("ar");
     }
+    map?.hide();
     universe()?.setSpace(m === "space");
     mode = m;
     $("appbar").querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === m)));
@@ -403,6 +443,21 @@ async function ask(question: string, obs: Obs) {
   // or just a place's name ("Zermatt", "Mount Fuji", "Times Square"): the bar is also where you travel from
   const dest = travelRequest(question) ?? (bare && !named.length ? question.replace(/[.!]+$/, "") : null);
   const say = (window as unknown as { __travelSay?: (m: string) => void }).__travelSay;
+  // on the map: the guide answers from the places on it and marks the ones it names ("take me to the nearest
+  // viewpoint" picks one and goes); a place named outright, or one not on the map, is still found and landed at
+  // on the map, the guide reads every question in whatever language it comes (where to go, what's near, what to see),
+  // answers from the places on it and marks the ones it names; only a place named outright and not on the map (another
+  // town, another country) is still searched for and landed at
+  if (map?.open) {
+    const name = dest?.toLowerCase().replace(/^(?:the|a|an)\s+/, "");
+    const onMap = !!name && (u0?.landmarks ?? []).some((l) => l.name.toLowerCase() === name);
+    const elsewhere = !!dest && !onMap && !!travelRequest(question) && !/\b(nearest|closest|best|good|nice|highest|somewhere|something|view)\b/i.test(dest);
+    if (!elsewhere) {
+      // (the English phrasings only matter with no model: the model itself says whether they want to go)
+      const goWords = !!travelRequest(question) || /^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:take|bring|fly|send|get|lead)\s+(?:me|us)\b|\blet'?s\s+go\b|\bi\s+(?:want|wanna|'d like)\s+to\s+go\b/i.test(question);
+      await askMap(question, goWords); return;
+    }
+  }
   if (dest && !meansHere(dest)) {
     $("reply").replaceChildren(); say?.(`Finding ${dest}…`);
     const did = await goTo(dest.replace(/^(?:the|a|an)\s+/i, ""));
@@ -496,6 +551,67 @@ async function ask(question: string, obs: Obs) {
   });
   busy = false;
   $<HTMLButtonElement>("go").disabled = false;
+}
+
+/** Places the map's own words name ("viewpoint", "castle", "peak"), for answering with no model. */
+const KINDS: [RegExp, RegExp][] = [
+  [/\bview(point)?s?\b|\blookout\b|\bpanorama\b/i, /viewpoint/], [/\bchurch(es)?\b|\bcathedral\b|\bbasilica\b|\bworship\b/i, /place_of_worship|church|cathedral/],
+  [/\bcastles?\b|\bfort(ress)?\b/i, /castle|fort/], [/\bmuseums?\b/i, /museum/], [/\btowers?\b/i, /tower|mast/], [/\bmonuments?\b|\bmemorial\b/i, /monument|memorial/],
+  [/\bpeaks?\b|\bmountains?\b|\bsummits?\b|\bhigh\b|\bclimb\b/i, /^peak$/], [/\btowns?\b|\bvillages?\b|\bcit(y|ies)\b/i, /^(city|town|village)$/],
+];
+/** A question asked on the map: answered from the places around you (on-device when it can), the ones named marked on it. */
+async function askMap(question: string, goWords = false) {
+  if (!map) return;
+  busy = true; $<HTMLButtonElement>("go").disabled = true;
+  document.body.classList.add("asking");
+  const c = card(question);
+  $("reply").replaceChildren(c.el);
+  const places = map.places(question), L = universe()?.landmarks ?? [];
+  c.set("understand", "done", "Reading the map", { text: `${places.length} places around you`, cls: "engine" });
+  const here = (shellObs as Obs & { source?: string }).source === "travel" ? shellObs!.label.split(",")[0] : "where you stand";
+  c.set("compute", "done", `Around ${here}`, { text: "OpenStreetMap", cls: "engine" });
+  c.set("answer", "active");
+  const t0 = performance.now();
+  // the superlatives worked out here: a small model reading 30 heights picks the wrong one
+  const peaks = places.filter((p) => p.height_m), byH = peaks.slice().sort((a, b) => (b.height_m ?? 0) - (a.height_m ?? 0));
+  const summary = peaks.length ? { highest_peak_on_map: `${byH[0].name} (${byH[0].height_m} m)`, nearest_peak: peaks[0].name, nearest_place: places[0]?.name } : { nearest_place: places[0]?.name };
+  const r = await guide.aboutMap(question, { here, ...summary, places_around: places }, (soFar) => {
+    c.answer.textContent = soFar; const k = document.createElement("span"); k.className = "caret"; c.answer.append(k);
+  });
+  let text = r.reply?.answer ?? null, wantsGo = r.reply?.go ?? false;
+  if (!text) {
+    // no model: the nearest place of the kind asked about
+    const k = KINDS.find(([q]) => q.test(question));
+    const hit = k ? L.filter((l) => k[1].test(l.kind === "peak" ? "peak" : l.sub)).sort((a, b) => a.distM - b.distM)[0] : undefined;
+    wantsGo = !!hit && goWords;
+    text = hit ? `The nearest is ${hit.name}, ${hit.distM < 1000 ? `${Math.round(hit.distM / 10) * 10} m` : `${(hit.distM / 1000).toFixed(1)} km`} ${compass(hit.bearing)}.` : "I can't tell from the map without the on-device AI. Tap a place on the map to go there.";
+  }
+  // the places it named, in the order it named them (and any it listed, if they're on the map)
+  // (whole words only: "Sion" is not in "Suspension")
+  const esc = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), word = (n: string) => `(?<![\\p{L}\\p{N}])${esc(n)}(?![\\p{L}\\p{N}])`;
+  const listed = new Set((r.reply?.places ?? []).map((p) => p.toLowerCase()));
+  const named = places.map((p) => ({ n: p.name, at: text!.search(new RegExp(word(p.name), "iu")) })).filter((x) => x.at >= 0 || listed.has(x.n.toLowerCase())).sort((a, b) => (a.at < 0 ? 1e9 : a.at) - (b.at < 0 ? 1e9 : b.at)).map((x) => x.n)
+    .filter((n, i, a) => !a.some((m, j) => j !== i && m.length > n.length && m.includes(n)));
+  // where to go, if they asked: the place it recommends (listed first), else the first its answer names
+  const first = r.reply?.places.map((n) => places.find((p) => p.name.toLowerCase() === n.toLowerCase())?.name).find(Boolean);
+  const dest = wantsGo ? first ?? named[0] : undefined;
+  (window as unknown as { __mapReply?: unknown }).__mapReply = { reply: r.reply, dest };
+  if (dest && !named.includes(dest)) named.unshift(dest); else if (dest) named.splice(0, 0, ...named.splice(named.indexOf(dest), 1));
+  c.answer.replaceChildren();
+  { let i = 0; const re = named.length ? new RegExp(named.map(word).join("|"), "giu") : null;
+    for (const m of re ? text.matchAll(re) : []) { c.answer.append(text.slice(i, m.index)); const b = document.createElement("button"); b.type = "button"; b.className = "ref"; b.textContent = m[0]; const n = named.find((x) => x.toLowerCase() === m[0].toLowerCase())!; b.onclick = () => map?.mark([n]); c.answer.append(b); i = m.index! + m[0].length; }
+    c.answer.append(text.slice(i)); }
+  c.set("answer", "done", "Answer", { text: `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t0)}`, cls: r.step.source });
+  const found = map.mark(named);
+  if (found.length) {
+    c.actions.hidden = false;
+    const goL = (l: Landmark) => { $("reply").replaceChildren(); document.body.classList.remove("asking"); void landAt(l.lat, l.lon, l.name); };
+    c.actions.replaceChildren(...found.slice(0, 2).map((l) => btn(`Go to ${l.name}`, () => goL(l))));
+    // "take me to…" (in any language: the model says so): the one it chose, after a moment to read why
+    if (dest) { const l = found.find((x) => x.name === dest) ?? found[0]; setTimeout(() => { if (map?.open && $("reply").contains(c.el)) goL(l); }, 3200); }
+  }
+  c.sources.hidden = false; c.sources.textContent = "Based on: OpenStreetMap places around you" + (r.reply ? "" : " (no AI: nearest match)");
+  busy = false; $<HTMLButtonElement>("go").disabled = false;
 }
 
 function btn(text: string, onclick: () => void) {

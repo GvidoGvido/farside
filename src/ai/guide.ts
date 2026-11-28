@@ -9,7 +9,7 @@
 //    question (the sky can point at the target immediately), and one cloud call answers from the facts plus a compact
 //    snapshot of the whole sky, so it can still handle questions the rules misread.
 //  · If no model can run at all (offline and no local model), rules + the engine still answer common questions.
-import { getGenerativeModel, InferenceMode, ThinkingLevel, type AI, type GenerativeModel } from "firebase/ai";
+import { getGenerativeModel, InferenceMode, Schema, ThinkingLevel, type AI, type GenerativeModel } from "firebase/ai";
 import { actionJsonSchema, actionSchema, guessAction, parseAction, type Action } from "./action";
 import { factsFor, skySnapshot, type Facts } from "../engine/facts";
 import type { Observer } from "../engine/sky";
@@ -63,6 +63,33 @@ const CHAT_SYSTEM =
   "stories behind it) answer from what you know, keeping numbers to widely published values. If you are not sure, say so " +
   "rather than guess. Build on the earlier turns of the conversation if there are any. Plain words, no markdown, no lists.";
 
+const MAP_SYSTEM =
+  "You are Farside, a guide reading a map with someone. The facts list the places around them (places_around): name, kind, " +
+  "how far and which way from where they stand, and a peak's height. Reply in JSON. answer: one to three short sentences, " +
+  "in the language of the question. " + PLAIN_START + " " +
+  "Only name places from the list, spelled exactly as listed and never translated, and take distances and directions from it; never invent a place. " +
+  "When they ask for a suggestion, recommend one place from the list and say why in a few words, using what you know about it. " +
+  "If nothing on the list fits, say so. Plain words, no markdown, no lists. places: only the places your answer names, exactly as listed, the one you recommend first. " +
+  "wants_to_go: true when they ask to be taken, brought, to go or to travel somewhere, in any language (take me, bring mich, emmène-moi, llévame, 連れて行って); otherwise false.";
+
+/** What the map guide replies: the answer, the places it names, and where to go if they asked to be taken somewhere. */
+export const mapReplySchema = Schema.object({
+  properties: {
+    wants_to_go: Schema.boolean({ description: "True if they ask to be taken or to go somewhere, in any language." }),
+    answer: Schema.string({ description: "The answer, in the language of the question." }),
+    places: Schema.array({ items: Schema.string(), description: "Only the places the answer names, exactly as in places_around, the recommended one first." }),
+  },
+});
+const mapReplyJson: object = JSON.parse(JSON.stringify(mapReplySchema), (k, v) => (k === "nullable" ? undefined : v));
+export type MapReply = { answer: string; places: string[]; go: boolean };
+/** The answer so far, out of a JSON reply still being written. */
+function partialAnswer(raw: string): string {
+  const m = raw.match(/"answer"\s*:\s*"((?:[^"\\]|\\.)*)/); if (!m) return "";
+  try { return JSON.parse(`"${m[1].replace(/\\$/, "")}"`); } catch { return m[1]; }
+}
+/** The languages Gemini Nano in Chrome takes and writes (on-device); the cloud handles any. */
+const MAP_LANG = [{ type: "text", languages: ["en", "es", "ja", "de", "fr"] }];
+
 export type GuideOptions = { mode?: InferenceMode };
 
 export function createGuide(ai: AI, opts: GuideOptions = {}) {
@@ -114,6 +141,19 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     },
   });
 
+  const mapGuide: GenerativeModel = getGenerativeModel(ai, {
+    mode,
+    onDeviceParams: {
+      createOptions: { expectedInputs: MAP_LANG, expectedOutputs: MAP_LANG, initialPrompts: [{ role: "system", content: MAP_SYSTEM }] } as never,
+      promptOptions: { responseConstraint: mapReplyJson },
+    },
+    inCloudParams: {
+      model: "gemini-3.5-flash-lite",
+      systemInstruction: MAP_SYSTEM,
+      generationConfig: { responseMimeType: "application/json", responseSchema: mapReplySchema, temperature: 0.3, maxOutputTokens: 300, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
+    },
+  });
+
   const LM = (globalThis as unknown as { LanguageModel?: { availability(o: unknown): Promise<string> } }).LanguageModel;
   /** True when Gemini Nano can answer right now (downloaded, supported browser) and the mode allows it. */
   async function localReady(): Promise<boolean> {
@@ -156,6 +196,25 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
         return { text: text.trim(), step: { source, ms: Math.round(performance.now() - t) } };
       } catch (e) {
         return { text: null, step: { source: "rules", ms: Math.round(performance.now() - t), error: (e as Error).message } };
+      }
+    },
+
+    /** Answers a question asked on the map, in its own language, from the places around you: what to say, the places
+     *  it names and, if they asked to be taken somewhere, where to go. Null when no model can run. */
+    async aboutMap(question: string, facts: Record<string, unknown>, onText?: (soFar: string, source: Source) => void, signal?: AbortSignal): Promise<{ reply: MapReply | null; step: Step }> {
+      const t = performance.now();
+      if (mode === InferenceMode.ONLY_ON_DEVICE && !(await localReady())) return { reply: null, step: { source: "rules", ms: 0 } };
+      try {
+        const r = await mapGuide.generateContentStream(`Question: ${question}\nFacts (JSON): ${JSON.stringify(facts)}`, { signal });
+        let raw = "", source: Source = "in_cloud";
+        for await (const chunk of r.stream) { source = chunk.inferenceSource as Source; raw += chunk.text(); const a = partialAnswer(raw); if (a.length > 12) onText?.(plainStart(a), source); }
+        const j = JSON.parse(raw) as Partial<MapReply>;
+        const reply: MapReply = { answer: plainStart(String(j.answer ?? "")), places: Array.isArray(j.places) ? j.places.map(String) : [], go: (j as { wants_to_go?: unknown }).wants_to_go === true };
+        if (!reply.answer) throw new Error("empty answer");
+        onText?.(reply.answer, source);
+        return { reply, step: { source, ms: Math.round(performance.now() - t) } };
+      } catch (e) {
+        return { reply: null, step: { source: "rules", ms: Math.round(performance.now() - t), error: (e as Error).message } };
       }
     },
 

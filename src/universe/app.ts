@@ -231,6 +231,8 @@ export class ParallaxSystem extends createSystem({}) {
   private setView?: (yaw: number, pitch: number) => void;
   private getView?: () => { yaw: number; pitch: number };
   private turn: { from: { yaw: number; pitch: number }; to: { yaw: number; pitch: number }; t0: number; dur: number } | null = null;
+  /** Which way the on-screen view faces: degrees clockwise from north (null before the controls are bound). */
+  heading(): number | null { const v = this.getView?.(); return v ? (((-v.yaw * 180) / Math.PI) % 360 + 360) % 360 : null; }
   /** True while 3D space is open (or opening). */
   get inSpace() { return this.unfoldTo === 1; }
   /** The direction a named object is in right now, in the scene (null if unknown). */
@@ -1946,7 +1948,9 @@ export class ParallaxSystem extends createSystem({}) {
       if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < (e.pointerType === 'touch' ? 18 : 5)) { if (performance.now() - down.t > 900) this.longQueued = true; else { this.clickQueued = true; this.clickAt = { x: e.clientX, y: e.clientY }; } }
       down = null;
     });
-    el.addEventListener('wheel', (e) => { if (this.epoch.active) { this.epoch.pushU(-e.deltaY * 0.00035); return; } if (!this.inspect && this.unfold > 0.5) { this.uniScale = THREE.MathUtils.clamp(this.uniScale * (e.deltaY < 0 ? 1.08 : 0.93), 0.25, 8); return; } if (this.inspect) { this.inspect.zoom = THREE.MathUtils.clamp(this.inspect.zoom * (e.deltaY < 0 ? 1.08 : 0.93), 0.5, 2.4); this.zoomUsed(); } else { cam.fov = THREE.MathUtils.clamp(cam.fov * (e.deltaY < 0 ? 0.9 : 1.1), 12, 90); cam.updateProjectionMatrix(); } }, { passive: true });
+    // zooming out past the widest view rises up into the map (see src/app/map.ts)
+    let outPush = 0;
+    el.addEventListener('wheel', (e) => { if (this.epoch.active) { this.epoch.pushU(-e.deltaY * 0.00035); return; } if (!this.inspect && this.unfold > 0.5) { this.uniScale = THREE.MathUtils.clamp(this.uniScale * (e.deltaY < 0 ? 1.08 : 0.93), 0.25, 8); return; } if (this.inspect) { this.inspect.zoom = THREE.MathUtils.clamp(this.inspect.zoom * (e.deltaY < 0 ? 1.08 : 0.93), 0.5, 2.4); this.zoomUsed(); } else { if (e.deltaY > 0 && cam.fov >= 89.9 && !this.inSpace) { outPush += e.deltaY; if (outPush > 240) { outPush = 0; window.dispatchEvent(new CustomEvent('farside:map')); } } else outPush = 0; cam.fov = THREE.MathUtils.clamp(cam.fov * (e.deltaY < 0 ? 0.9 : 1.1), 12, 90); cam.updateProjectionMatrix(); } }, { passive: true });
     // shortcuts never fire while you are typing (the AI box, a place search, any field)
     const typing = (e: KeyboardEvent) => { const t = e.target as HTMLElement | null; return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) || e.metaKey || e.ctrlKey || e.altKey; };
     window.addEventListener('keydown', (e) => {

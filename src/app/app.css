@@ -347,3 +347,28 @@ body.ar #film::after { background: radial-gradient(ellipse at 50% 45%, transpare
   body.obj-open .dock { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .card, .sheet { animation: none; } .step.active .ind, .caret { animation: none; } }
+
+/* ---------------------------------------------------------------- the map (src/app/map.ts) */
+#map { position: fixed; inset: 0; z-index: 3; background: #15171c; opacity: 0; transition: opacity .55s ease; }
+#map.on { opacity: 1; }
+#map canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+#map .m-top { position: absolute; top: calc(66px + var(--safe-t)); left: 16px; right: 16px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; pointer-events: none; }
+#map .m-top > * { pointer-events: auto; }
+#map .m-off .dot { background: var(--faint); }
+#map .m-off.device .dot { background: var(--device); box-shadow: 0 0 8px rgba(159, 230, 160, .7); }
+#map .m-side { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; }
+#map .m-btn { width: 44px; height: 44px; border-radius: 14px; border: 1px solid var(--hair); background: var(--glass); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); color: var(--ink); font: 500 22px/1 var(--sans); cursor: pointer; display: grid; place-items: center; }
+#map .m-btn:hover { background: rgba(40, 44, 50, .85); }
+#map .m-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+#map .m-pop { position: absolute; left: 0; top: 0; min-width: 220px; max-width: min(320px, calc(100vw - 24px)); padding: 14px 16px; border-radius: var(--r); background: var(--glass-2); border: 1px solid var(--hair-2); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: var(--shadow); animation: drop .18s ease-out; }
+#map .m-pop-t { font: 600 16px/1.25 var(--sans); color: var(--ink); }
+#map .m-pop small { display: block; margin-top: 3px; font-size: 12.5px; color: var(--dim); }
+#map .m-pop-a { display: flex; gap: 8px; margin-top: 12px; }
+#map .m-pop-a button { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--hair-2); background: var(--fill-2); color: var(--ink); font: 500 13.5px var(--sans); cursor: pointer; }
+#map .m-pop-a button.primary { background: var(--solid); color: var(--solid-ink); border-color: transparent; }
+#map .m-scale { position: absolute; left: 16px; bottom: calc(14px + var(--safe-b)); display: flex; align-items: center; gap: 8px; font: 500 11px var(--sans); color: var(--dim); pointer-events: none; }
+#map .m-scale i { display: block; height: 6px; border: 1.5px solid var(--dim); border-top: 0; }
+#map .m-credit { position: absolute; right: 12px; bottom: calc(8px + var(--safe-b)); font: 10px/1.3 var(--sans); color: rgba(255, 255, 255, .5); pointer-events: none; }
+body.mapping #chips, body.mapping #map-credit, body.mapping #guide-note, body.mapping #toast-note, body.mapping #annot, body.mapping #branches { display: none; }
+body.mapping #map-btn { background: var(--solid); color: var(--solid-ink); border-color: transparent; }
+@media (max-width: 640px) { #map .m-side { top: auto; bottom: calc(150px + var(--safe-b)); transform: none; } }
