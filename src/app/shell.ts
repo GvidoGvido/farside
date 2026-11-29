@@ -5,7 +5,7 @@ import { createGuide, nanoAvailability, type Source } from "../ai/guide";
 import { looksEnglish, pick, problems, standing, superlativeIn, unsupportedNumbers, type Place } from "../ai/verify";
 import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
-import { dirFor, type Landmark } from "../universe/landmarks";
+import { dirFor, fmtDist, type Landmark } from "../universe/landmarks";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
 import { showCard, closeCard, askOnOpen, type Anchor } from "./inspect";
 import { arrive } from "./veil";
@@ -13,6 +13,7 @@ import { cardSheet } from "./mobile";
 /** A card opening as a bottom sheet (a phone): what it is about is turned to the upper part of the view, not under it. */
 const lift = () => (cardSheet() ? 0.5 : 0);
 import { createMap } from "./map";
+import { nearbyFeatures } from "../nav/features";
 import { createNav, wantsGentle, type Nav } from "../nav/nav";
 import { routeTemplate } from "../nav/route";
 import { meansHere, travelRequest } from "./travel-intent";
@@ -594,7 +595,11 @@ async function askMap(question: string, goWords = false) {
   document.body.classList.add("asking");
   const c = card(question);
   $("reply").replaceChildren(c.el);
-  const places = map.places(question), L = universe()?.landmarks ?? [];
+  // the named places, and what has no name to list: the coast, the nearest beach, a lake's shore, a river (worked out
+  // from the saved map: asked for "the nearest coast" with only peaks and towns to choose from, it picked a mountain)
+  const feats = await nearbyFeatures(shellObs!.lat, shellObs!.lon);
+  const places = [...feats.map((f) => ({ name: f.name, kind: f.kind, distance: fmtDist(f.distM), direction: compass(f.bearing) } as ReturnType<NonNullable<typeof map>["places"]>[number])), ...map.places(question)];
+  const L = universe()?.landmarks ?? [];
   c.set("understand", "done", "Reading the map", { text: `${places.length} places around you`, cls: "engine" });
   const here = (shellObs as Obs & { source?: string }).source === "travel" ? shellObs!.label.split(",")[0] : "where you stand";
   c.set("compute", "done", `Around ${here}`, { text: "OpenStreetMap", cls: "engine" });
@@ -610,7 +615,7 @@ async function askMap(question: string, goWords = false) {
   for (const p of places) furthestOfKind[p.kind] = `${p.name} (${p.distance} ${p.direction})`;
   const facts = { here, ...summary, nearest_of_each_kind: nearestOfKind, furthest_of_each_kind: furthestOfKind, places_around: places };
   // the same places as numbers, to hold the answer to them
-  const P: Place[] = places.map((p) => ({ name: p.name, kind: p.kind, distM: L.find((x) => x.name === p.name)?.distM ?? Infinity, heightM: p.height_m }));
+  const P: Place[] = places.map((p) => ({ name: p.name, kind: p.kind, distM: L.find((x) => x.name === p.name)?.distM ?? feats.find((f) => f.name === p.name)?.distM ?? Infinity, heightM: p.height_m }));
   const esc = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), word = (n: string) => `(?<![\\p{L}\\p{N}])${esc(n)}(?![\\p{L}\\p{N}])`;
   const firstIn = (t: string) => places.map((p) => ({ n: p.name, at: t.search(new RegExp(word(p.name), "iu")) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at || b.n.length - a.n.length)[0]?.n;
   const onText = (soFar: string) => { c.answer.textContent = soFar; const k = document.createElement("span"); k.className = "caret"; c.answer.append(k); };
@@ -680,7 +685,7 @@ async function askMap(question: string, goWords = false) {
   }
   c.sources.hidden = false; c.sources.textContent = "Based on: OpenStreetMap places around you" + (r.reply ? "" : " (no AI: nearest match)");
   // "take me to…" (in any language: the model says so): a walk to the one it chose, worked out and explained
-  if (dest) { const l = L.find((x) => x.name === dest); if (l) await walkTo(l, question, c, r.reply?.answer, r.reply?.language); else map.mark(named); }
+  if (dest) { const l = L.find((x) => x.name === dest) ?? feats.find((f) => f.name === dest); if (l) await walkTo(l, question, c, r.reply?.answer, r.reply?.language); else map.mark(named); }
   busy = false; $<HTMLButtonElement>("go").disabled = false;
 }
 

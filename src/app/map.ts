@@ -36,7 +36,7 @@ export type MapCtx = {
 export type MapOverlay = { g: CanvasRenderingContext2D; W: number; H: number; zoom: number; toScreen(lat: number, lon: number): { x: number; y: number } };
 
 const DEG = Math.PI / 180;
-const MIN_Z = 9, MAX_Z = 18;
+const MIN_Z = 9, MAX_Z = 19;
 const OPEN_Z = 14.6;
 
 // ---------------------------------------------------------------- tiles
@@ -481,14 +481,12 @@ export function createMap(ctx: MapCtx) {
     const wx = cx + (sx - W / 2) / k, wy = cy + (sy - H / 2) / k;
     cx = wx - (sx - W / 2) / nk; cy = wy - (sy - H / 2) / nk; zoom = nz; dirty = true;
   }
-  let inPush = 0;
   cv.addEventListener("wheel", (e) => {
     e.preventDefault();
     if (performance.now() < risingUntil) return; // the scroll that opened the map doesn't cut the rise short
     anim = null;
-    // zooming in past the closest view, over where you stand, takes you back down into it
-    if (e.deltaY < 0 && zoom >= MAX_Z - 0.01) { inPush -= e.deltaY; if (inPush > 240) { inPush = 0; close(); } return; }
-    inPush = 0;
+    // (zooming in further no longer drops you back into the view: with a trackpad's momentum it happened at once,
+    // and the map seemed not to zoom; "Back to the view" does that)
     zoomAt(e.clientX, e.clientY, -e.deltaY * (e.ctrlKey ? 0.01 : 0.0025));
   }, { passive: false });
   root.querySelector<HTMLButtonElement>(".m-in")!.onclick = () => flyTo({ cx, cy, z: Math.min(MAX_Z, zoom + 1) }, 350);

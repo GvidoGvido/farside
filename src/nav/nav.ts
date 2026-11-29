@@ -60,6 +60,8 @@ const REPLACE_M = 1500, SNAP_M = 25, OFF_M = 40, ARRIVE_M = 12;
 
 export function createNav(ctx: NavCtx) {
   let plan: Plan | null = null;
+  const SPEEDS = [SIM_X, SIM_X * 4, SIM_X * 16];
+  let simSpeed = SIM_X;
   let active = false, sim: { speed: number; along: number; t: number; raf: number; turnT: number } | null = null;
   let watch: number | null = null, gpsFar = false;
   let pos: Pt | null = null, along = 0, offN = 0, lastReroute = 0, rerouting = false;
@@ -78,6 +80,7 @@ export function createNav(ctx: NavCtx) {
     <div class="nv-main"><b class="nv-t"></b><small class="nv-s"></small></div>
     <div class="nv-left"><b class="nv-ld"></b><small class="nv-lt"></small></div>
     <button class="nv-simb" type="button" title="Simulate the walk">▶</button>
+    <button class="nv-ff" type="button" title="Faster" hidden>3×</button>
     <button class="nv-end" type="button">End</button>
     <div class="nv-note" hidden></div>`;
   const mark = document.createElement("div"); mark.id = "nav-mark"; mark.hidden = true;
@@ -112,14 +115,17 @@ export function createNav(ctx: NavCtx) {
   async function planTo(dest: LL & { name: string }, opts: { avoidSteep?: boolean; from?: Pt } = {}): Promise<PlanResult> {
     const o = ctx.origin(), a = opts.from ?? here(), b = toLocal(o.lat, o.lon, dest.lat, dest.lon);
     const straight = Math.hypot(b.x - a.x, b.z - a.z);
-    if (straight > 8000) return { ok: false, reason: "far", text: `${dest.name} is ${fmtWalkDist(straight)} away as the crow flies: too far to walk from here.` };
-    const area = await loadArea(o.lat, o.lon, [a, b], 450, 36);
+    if (straight > 15000) return { ok: false, reason: "far", text: `${dest.name} is ${fmtWalkDist(straight)} away as the crow flies: too far to walk from here.` };
+    // near: every street and footpath (z14, saved within a few km); further (the coast 10 km off): the roads of the
+    // z12 tiles, saved out to 15 km (footpaths and small lanes aren't in them)
+    const long = straight > 2200;
+    const area = long ? await loadArea(o.lat, o.lon, [a, b], 1200, 30, undefined, 12) : await loadArea(o.lat, o.lon, [a, b], 450, 36);
     if (!area) return { ok: false, reason: "unsaved", text: "The streets around here aren't saved for offline use, and there's no connection to load them." };
     if (!area.loaded) return { ok: false, reason: area.tiles > 36 ? "far" : "unsaved", text: area.tiles > 36 ? `${dest.name} is too far to work out a walk to.` : `The streets toward ${dest.name} are beyond the area saved for offline use.` };
     const g = buildGraph(area.ways, area.names);
     const t = bd()?.terrain, heightAt = t ? (x: number, z: number) => t.heightAt(x, z) : undefined;
     const avoidSteep = !!opts.avoidSteep;
-    const route = findRoute(g, a, b, { heightAt, avoidSteep, maxOff: 300 });
+    const route = findRoute(g, a, b, { heightAt, avoidSteep, maxOff: long ? 900 : 300 }); // (a coast point can be a little off the nearest road)
     if (!route) {
       const partial = area.loaded < area.tiles;
       return { ok: false, reason: partial ? "unsaved" : "unreachable", text: partial ? `The streets toward ${dest.name} are beyond the area saved for offline use.` : `I can't find a way on foot to ${dest.name} on the mapped streets and paths.` };
@@ -214,7 +220,13 @@ export function createNav(ctx: NavCtx) {
   }
   function note(t: string) { const n = $s(".nv-note", bar); n.textContent = t; n.hidden = !t; }
   $s<HTMLButtonElement>(".nv-end", bar).onclick = () => { stop(); renderSheet(); };
-  $s<HTMLButtonElement>(".nv-simb", bar).onclick = () => { if (sim) stopSim(); else startSim(SIM_X); render(); };
+  $s<HTMLButtonElement>(".nv-simb", bar).onclick = () => { if (sim) stopSim(); else startSim(simSpeed); render(); };
+  // fast-forward: 3×, 12×, 48× walking pace (the 3D view keeps up; Google's tiles load as you go)
+  $s<HTMLButtonElement>(".nv-ff", bar).onclick = () => {
+    simSpeed = SPEEDS[(SPEEDS.indexOf(simSpeed) + 1) % SPEEDS.length];
+    if (sim) sim.speed = simSpeed;
+    render();
+  };
 
   /** A position fix (GPS, or the simulated walk: the same path). */
   function onFix(lat: number, lon: number, acc: number, src: "gps" | "sim") {
@@ -308,6 +320,7 @@ export function createNav(ctx: NavCtx) {
     $s(".nv-ld", bar).textContent = fmtWalkDist(left);
     $s(".nv-lt", bar).textContent = fmtWalkTime(r.time * (r.distance ? left / r.distance : 0));
     $s(".nv-simb", bar).textContent = sim ? "❚❚" : "▶";
+    const ff = $s<HTMLButtonElement>(".nv-ff", bar); ff.hidden = !sim; ff.textContent = `${simSpeed}×`;
   }
   /** The view's direction to a point of the route (its ground, a little above it), on screen. */
   function toScreen(P: NonNullable<ReturnType<typeof px>>, e: { x: number; z: number }, x: number, z: number, h: number | null, lift: number) {

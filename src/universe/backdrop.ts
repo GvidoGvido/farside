@@ -16,7 +16,7 @@ import { Ellipsoid, Geodetic, STBNLoader, DataTextureLoader, parseUint8Array, ra
 import { TilesRenderer } from '3d-tiles-renderer';
 import { GoogleCloudAuthPlugin, GLTFExtensionsPlugin } from '3d-tiles-renderer/plugins';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { buildingMesh, drop, osmWorld, type Building, type OsmWorld } from './osm-world';
+import { buildingMesh, drop, osmWorld, skylineFrom, type Building, type OsmWorld } from './osm-world';
 import { FACADE_GLSL, facadeMaterial } from './facade';
 import { loadTrees, treeMeshes } from './trees';
 import { google3d, type Google3D } from './google3d';
@@ -189,6 +189,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const NEAR_M = 600;
   let nearOffset = 0; // Google's heights are above the ellipsoid, the terrain's above sea level: the difference here
   const oSky = new Float32Array(BINS).fill(-1); // the free world's part of the skyline (near buildings in the hybrid)
+  const tSky = new Float32Array(BINS).fill(-1); // the bare terrain's skyline (no buildings): what Google's is held against
   // where the free world's skyline was worked out from: again once the eye has walked 25 m from there
   const skyAt = new THREE.Vector2();
   const skyMoved = () => Math.hypot(eyeXZ.x - skyAt.x, eyeXZ.y - skyAt.y) >= 25;
@@ -726,7 +727,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     routeMesh = new THREE.Mesh(g, m); routeMesh.name = 'walk-route'; routeMesh.frustumCulled = false; routeMesh.renderOrder = 5;
     scene.add(routeMesh);
   }
-  function dropOsm() { dropTrees(); if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; } oSky.fill(-1); skyEye = NaN; skyVer = -1; dropFill(); }
+  function dropOsm() { dropTrees(); if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; } oSky.fill(-1); tSky.fill(-1); skyEye = NaN; skyVer = -1; dropFill(); }
   // Where Google has no 3D model (most small towns: satellite imagery draped on the terrain, buildings melted flat), the
   // OpenStreetMap buildings stand on Google's ground instead. Decided building by building: a free building is drawn
   // only where Google's own surface is flat at its footprint. (Decided once for the whole place, a misjudged sample
@@ -916,6 +917,11 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const skyCv = document.createElement('canvas'); skyCv.width = 128; skyCv.height = 72;
   const skyG = skyCv.getContext('2d', { willReadFrequently: true })!;
   let lutN = 0, lutOk = false; const lutV = new THREE.Vector3();
+  /** Google's skyline by direction (radians above the horizon; -9 = not seen yet), measured from its frame. */
+  const gSky = new Float32Array(BINS).fill(-9);
+  (window as unknown as { __gSky?: Float32Array; __tSky?: Float32Array }).__gSky = gSky; // test hooks
+  (window as unknown as { __tSky?: Float32Array }).__tSky = tSky;
+  const gSkyAt = new THREE.Vector2();
   function measureSky(gf: HTMLCanvasElement) {
     const W = skyCv.width, H = skyCv.height;
     try { skyG.drawImage(gf, 0, 0, W, H); } catch { lutOk = false; return; }
@@ -941,6 +947,28 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       lutData.set([g[0], g[1], g[2], 255], i * 4);
     }
     lut.needsUpdate = true;
+    // Google's own skyline, from the same small copy of its frame: in each column, down from the top while it is still
+    // sky (its blue, or the sky colour just measured for that height); the first pixel that isn't is the top of
+    // whatever stands there (a building, trees, a hill), kept by direction (labels behind it are hidden: see behindPhoto)
+    const isSky = (i: number, elBin: number) => {
+      const r = d[i], g = d[i + 1], b = d[i + 2];
+      if (b - r > 50 && g - r < 75 && r > 35 && g <= b) return true;
+      const k = Math.max(0, Math.min(LUT_N - 1, elBin)) * 4;
+      return Math.abs(r - lutData[k]) < 16 && Math.abs(g - lutData[k + 1]) < 16 && Math.abs(b - lutData[k + 2]) < 16;
+    };
+    for (let x = 0; x < W; x++) {
+      let top = -1;
+      for (let y = 0; y < H; y++) {
+        lutV.set(((x + 0.5) / W) * 2 - 1, 1 - ((y + 0.5) / H) * 2, 1).applyMatrix4(camera.projectionMatrixInverse).transformDirection(camera.matrixWorld);
+        const el = Math.asin(THREE.MathUtils.clamp(lutV.y, -1, 1));
+        if (!isSky((y * W + x) * 4, Math.round(THREE.MathUtils.radToDeg(el)) + 20)) { top = y; break; }
+      }
+      if (top <= 0) continue; // no sky at the top of this column (looking down), or all sky: nothing learnt
+      lutV.set(((x + 0.5) / W) * 2 - 1, 1 - ((top + 0.5) / H) * 2, 1).applyMatrix4(camera.projectionMatrixInverse).transformDirection(camera.matrixWorld);
+      const el = Math.asin(THREE.MathUtils.clamp(lutV.y, -1, 1)), az = ((Math.atan2(lutV.x, -lutV.z) / DEG) + 360) % 360;
+      // (a column is about a degree wide: the bins it covers)
+      for (let k = -1; k <= 1; k++) gSky[(Math.floor(az) + k + BINS) % BINS] = el;
+    }
   }
   let g3d: Google3D | null = null, tilesRefused = false, g3dBlur = 0, sweepI = -1, sweepAt = 0, sweepH0 = 0, sweepDone = 0;
   const SWEEP_N = 8;
@@ -1023,6 +1051,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   }
   function place(lat: number, lon: number) {
     walk = null; skyAt.set(0, 0);
+    gSky.fill(-9);
     placedAt = performance.now(); roundYaw = NaN; sweepI = -1; weatherIn = false; datum = null; datumN = 0; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0); pickedXZ.set(0, 0); spotVer = -1; settledFor.set(NaN, NaN);
     const ecef = new Geodetic(radians(lon), radians(lat), 0).toECEF();
     const e = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
@@ -1158,6 +1187,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         // (no ground measured, as on a phone, where the camera is the view: the terrain's own height stands in)
         walk = { g0: ground ?? Math.max(h0, 0), h0: Math.max(h0, 0) };
       }
+      // (Google's skyline was measured from where you were: measured afresh every few metres)
+      if (Math.hypot(x - gSkyAt.x, z - gSkyAt.y) > 5) { gSky.fill(-9); gSkyAt.set(x, z); }
       eyeXZ.set(x, z); walkGround(); return true;
     },
     /** Stops following a walk; the eye stays where it is (reset: back to the spot the place opened at). */
@@ -1187,6 +1218,21 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       // Google's do: a town's name floated on a Midtown tower
       const h = tiles ? hitAll(ray).length > 0 : !!osm && blockedByBuilding(ray.ray.origin, d, distM - 60);
       ray.far = Infinity; return h;
+    },
+    /**
+     * True when, over Google's 3D view, something near (a building, trees) stands in front of a direction: Google's own
+     * skyline there rises clearly above the terrain's, and the direction is under it. (Labels of distant hills were set
+     * over the nearer buildings: the free world's buildings, which the other checks use, aren't Google's.)
+     */
+    behindPhoto(d: THREE.Vector3) {
+      if (!photo()) return false;
+      const az = ((Math.atan2(d.x, -d.z) / DEG) + 360) % 360, el = Math.asin(THREE.MathUtils.clamp(d.y, -1, 1));
+      const i = Math.floor(az) % BINS, g = gSky[i];
+      if (g < -1) return false;
+      // (against the bare terrain: a town below a mountain ridge is in front of it, not behind; and a thin hazy band
+      // at the horizon, which isn't read as sky, rises less than a degree)
+      const ground = Math.max(tSky[i], -0.05);
+      return g > ground + 1.0 * DEG && el < g - 0.3 * DEG;
     },
     /** True when a direction in the horizon frame is behind buildings, trees or hills. */
     occludes(d: THREE.Vector3) {
@@ -1357,7 +1403,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         if (osm.ready && ground !== null && g0 !== null) {
           if (!walk || datum !== null) nearOffset = datum ?? ground - g0;
           const ey = ground + eyeUp + eyeLift - nearOffset;
-          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer || skyMoved()) { skyAt.copy(eyeXZ); oSky.set(osm.skyline(ey, eyeXZ.x, eyeXZ.y)); skyEye = ey; skyVer = osm.version; }
+          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer || skyMoved()) { skyAt.copy(eyeXZ); oSky.set(osm.skyline(ey, eyeXZ.x, eyeXZ.y)); tSky.set(skylineFrom(osm.heightAt, ey, [], 60000, BINS, eyeXZ.x, eyeXZ.y)); skyEye = ey; skyVer = osm.version; }
         }
       }
       if (tiles) {
@@ -1398,7 +1444,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
           // the skyline is worked out from the terrain and buildings directly (no ray casts), again when the eye
           // moves or new buildings arrive
           const ey = (ground ?? 0) + eyeUp;
-          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer || skyMoved()) { skyAt.copy(eyeXZ); oSky.set(osm.skyline(ey, eyeXZ.x, eyeXZ.y)); skyEye = ey; skyVer = osm.version; }
+          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer || skyMoved()) { skyAt.copy(eyeXZ); oSky.set(osm.skyline(ey, eyeXZ.x, eyeXZ.y)); tSky.set(skylineFrom(osm.heightAt, ey, [], 60000, BINS, eyeXZ.x, eyeXZ.y)); skyEye = ey; skyVer = osm.version; }
           loadedK = Math.min(1, loadedK + 0.02);
         }
         if (performance.now() - creditT > 1000) {
