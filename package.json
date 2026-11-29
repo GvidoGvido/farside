@@ -12,6 +12,8 @@
     "fixtures": "node tools/fetch-jpl-fixtures.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/core": "8.6.3",
     "@iwsdk/core": "1.0.1",
     "@mapbox/vector-tile": "2.0.5",
     "@pmndrs/uikit": "1.0.76",
@@ -30,6 +32,7 @@
     "three": "npm:super-three@0.181.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "8.6.3",
     "@iwsdk/cli": "1.0.1",
     "@iwsdk/reference": "1.0.1",
     "@iwsdk/vite-plugin-dev": "1.0.1",

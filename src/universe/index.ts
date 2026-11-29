@@ -1,3 +1,5 @@
+// first: in the Android app, Gemini Nano on the phone stands in for Chrome's LanguageModel before the guide is made
+import '../ai/native-nano';
 import { arrive } from '../app/veil';
 import { World } from '@iwsdk/core';
 import projectOptions from 'virtual:iwsdk-project';

@@ -1,0 +1,7 @@
+{
+  "appId": "app.farside.guide",
+  "appName": "Farside",
+  "webDir": "dist",
+  "android": { "allowMixedContent": false },
+  "server": { "androidScheme": "https" }
+}
