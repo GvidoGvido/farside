@@ -24,6 +24,8 @@ export type Google3D = {
   /** Google's own drawn frame (its canvas, kept readable), to tell its sky from its buildings pixel by pixel; null if
    *  it couldn't be found. */
   readonly frame: HTMLCanvasElement | null;
+  /** Removes the viewer (the phone's camera mode never shows it). */
+  dispose(): void;
 };
 
 // Google's viewer draws into a canvas inside a closed shadow root. Farside finds it as it is created and asks for its
@@ -122,5 +124,6 @@ export function google3d(key: string): Google3D {
     setVeiled(on) { const o = on ? '0' : ''; if (box.style.opacity !== o) box.style.opacity = o; },
     setShown(on) { box.style.visibility = on ? 'visible' : 'hidden'; },
     setFilter(f) { if (box.style.filter !== f) box.style.filter = f; },
+    dispose() { failed = true; el?.remove(); el = null; box.remove(); },
   };
 }
