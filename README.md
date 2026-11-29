@@ -75,3 +75,7 @@ Android (on the `android-app` branch): `npx vite build && npx cap sync android &
 - **Place search:** GeoNames via Open-Meteo, Photon (komoot).
 
 Google's 3D content is never cached or stored, as Google's terms require; offline, the open-data world is shown instead.
+
+## Licence
+
+Farside's source code is licensed under the [Apache License 2.0](LICENSE). Third-party data, assets and services keep their own licences: see [NOTICE](NOTICE).
