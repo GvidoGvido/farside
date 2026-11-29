@@ -4,7 +4,7 @@
 
 Stand anywhere on Earth in photo-real 3D, see the real sky over it, ask about anything you can see, walk to it, and step off the planet into 3D space. The guide is Gemini: **Gemini Nano on the device first** (private, free, and working with no signal), **Gemini in the cloud** when the device has no model. It's built with **Firebase AI Logic hybrid inference** for the #BuildHybridAI hackathon.
 
-Demo video: _(link)_ · Live: _(link)_
+**Try it:** https://farside-c6165.web.app (desktop Chrome with Gemini Nano for on-device answers; any browser for the cloud path) · **Demo video:** _(YouTube link)_
 
 ## What it does
 
@@ -75,3 +75,7 @@ Android (on the `android-app` branch): `npx vite build && npx cap sync android &
 - **Place search:** GeoNames via Open-Meteo, Photon (komoot).
 
 Google's 3D content is never cached or stored, as Google's terms require; offline, the open-data world is shown instead.
+
+## Licence
+
+Farside's source code is licensed under the [Apache License 2.0](LICENSE). Third-party data, assets and services keep their own licences: see [NOTICE](NOTICE).

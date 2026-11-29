@@ -188,12 +188,14 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
   rd.oninput = () => setRd(+rd.value); setTimeout(() => setRd(+rd.value), 500);
   $('preview').onclick = () => open(false);
   setTimeout(() => { const px = (window as unknown as { __px?: { seeThrough: boolean } }).__px; document.querySelector('#tools [data-id="through"]')?.classList.toggle('on', !!px?.seeThrough); }, 1500);
+  try { document.querySelector('#tools [data-id="nightlight"]')?.classList.toggle('on', localStorage.getItem('fs-nightlight') === 'on'); } catch { /* blocked */ }
   const saveBtn = document.querySelector<HTMLButtonElement>('#tools [data-id="save"]');
   document.querySelectorAll<HTMLButtonElement>('#tools button').forEach((b) => (b.onclick = () => {
     const px = (window as unknown as { __px: { pressDock(id: string): void; toggleClouds(): boolean; toggleSeeThrough(): boolean; seeThrough: boolean } }).__px;
     if (b.dataset.id === 'clouds') { b.classList.toggle('on', px.toggleClouds()); return; } // Farside layers
     if (b.dataset.id === 'place') { const sm = b.querySelector('small') as HTMLElement; placeSearch(sm, ctxObs); return; }
     if (b.dataset.id === 'through') { b.classList.toggle('on', px.toggleSeeThrough()); return; }
+    if (b.dataset.id === 'nightlight') { const bd = (window as unknown as { __bd?: { nightLight: boolean } }).__bd; if (bd) { bd.nightLight = !bd.nightLight; b.classList.toggle('on', bd.nightLight); try { localStorage.setItem('fs-nightlight', bd.nightLight ? 'on' : 'off'); } catch { /* blocked */ } } return; }
     if (b.dataset.id === 'save') return; // wired by wireSaveButton
     px.pressDock(b.dataset.id!);
   }));

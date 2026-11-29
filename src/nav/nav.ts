@@ -219,7 +219,8 @@ export function createNav(ctx: NavCtx) {
     // (the eye stays where the walk took it: the backdrop keeps following it until you travel somewhere else)
   }
   function note(t: string) { const n = $s(".nv-note", bar); n.textContent = t; n.hidden = !t; }
-  $s<HTMLButtonElement>(".nv-end", bar).onclick = () => { stop(); renderSheet(); };
+  // (ending the walk clears its route too: the line was left lying on the ground)
+  $s<HTMLButtonElement>(".nv-end", bar).onclick = () => { clear(); };
   $s<HTMLButtonElement>(".nv-simb", bar).onclick = () => { if (sim) stopSim(); else startSim(simSpeed); render(); };
   // fast-forward: 3×, 12×, 48× walking pace (the 3D view keeps up; Google's tiles load as you go)
   $s<HTMLButtonElement>(".nv-ff", bar).onclick = () => {

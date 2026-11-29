@@ -1,0 +1,28 @@
+Farside
+Copyright 2026 Gvido Grube
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). This applies to Farside's own source code.
+
+Third-party data, assets and services keep their own licences and terms:
+
+Data and assets included in this repository
+- Star catalogue: HYG Database v4.1 (David Nash, astronexus), CC BY-SA 4.0. Derived files in public/data
+  (stars, stars-meta, stars-vel) keep that licence.
+- Deep-sky catalogue: OpenNGC (Mattia Verga et al.), CC BY-SA 4.0. public/data/dso-catalog.json keeps that licence.
+- Exoplanets: NASA Exoplanet Archive (Planetary Systems Composite Parameters). This research has made use of the
+  NASA Exoplanet Archive, which is operated by the California Institute of Technology, under contract with NASA.
+- Ephemeris checks: JPL Horizons (NASA/JPL). Satellite orbits: CelesTrak.
+- Cosmic microwave background map (public/tex/cmb.jpg): ESA and the Planck Collaboration.
+- Planet, Sun and Moon textures (public/tex/2k_*): Solar System Scope (solarsystemscope.com), CC BY 4.0.
+- Ground photograph: "Misty Farm Road" by Alexander (Poly Haven), CC0.
+- Spacecraft models (public/models/pioneer10.glb, voyager.glb): NASA 3D Resources.
+- Deep-sky photographs (public/dso): carried over from the author's earlier project Parallax; each image remains
+  under its original source's terms.
+- Narration audio (public/voice): generated offline with Kokoro-82M (Apache-2.0).
+- Volumetric cloud and atmosphere assets (public/atmo) and Draco decoder (public/draco): from the
+  @takram/three-clouds / three-geospatial and Draco (Apache-2.0) projects, under their licences.
+
+Services used at runtime (not included; their terms apply)
+- Google Maps Platform (3D Maps), Firebase (AI Logic, App Check, Hosting), Gemini.
+- OpenStreetMap data (© OpenStreetMap contributors, ODbL) via OpenFreeMap; Mapzen terrain tiles (AWS Open Data);
+  Overture Maps buildings; Open-Meteo forecasts; GeoNames via Open-Meteo; Photon (komoot); Wikipedia (CC BY-SA).
