@@ -8,6 +8,9 @@ import { dirFor, type Landmark } from "../universe/landmarks";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
 import { showCard, closeCard, askOnOpen, type Anchor } from "./inspect";
 import { arrive } from "./veil";
+import { cardSheet } from "./mobile";
+/** A card opening as a bottom sheet (a phone): what it is about is turned to the upper part of the view, not under it. */
+const lift = () => (cardSheet() ? 0.5 : 0);
 import { createMap } from "./map";
 import { createNav, wantsGentle, type Nav } from "../nav/nav";
 import { routeTemplate } from "../nav/route";
@@ -27,7 +30,7 @@ type Universe = {
   screenMode(): void;
   objectOnScreen(): Anchor | null;
   closeObject(): void;
-  turnToDir(dir: unknown, dur?: number): boolean;
+  turnToDir(dir: unknown, dur?: number, above?: number): boolean;
   heading(): number | null;
   setFov(f: number): void;
   pick(t: AnnotationTarget): void;
@@ -179,7 +182,7 @@ export function initShell(opts: ShellOptions) {
       const u = universe(); if (!u) return;
       closeCard(); u.closeObject(); $("cards").replaceChildren();
       u.pick({ kind: "landmark", lm } as AnnotationTarget);
-      if (mode !== "ar") u.turnToDir(dirFor(lm.bearing, lm.alt));
+      if (mode !== "ar") u.turnToDir(dirFor(lm.bearing, lm.alt), undefined, lift());
     },
     save: () => document.querySelector<HTMLButtonElement>('#tools [data-id="save"]')?.click(),
     // down from the map: looking out again the way you were facing
@@ -226,6 +229,8 @@ export function initShell(opts: ShellOptions) {
     $("appbar").querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === m)));
   };
   $("appbar").querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode as typeof mode)));
+  // entered over the camera (a phone's "Explore with camera"): the switch says so
+  if (document.body.classList.contains("ar")) { mode = "ar"; $("appbar").querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === "ar"))); }
   // keep the switch honest when 3D space is opened or closed some other way (keyboard, flying)
   setInterval(() => {
     const u = universe(); if (!u || mode === "ar") return;
@@ -285,21 +290,22 @@ export function initShell(opts: ShellOptions) {
   const showAi = async () => {
     const pill = $("ai");
     const a = LM ? await nanoAvailability(() => void showAi()) : "unavailable";
-    if (a === "checking") { pill.className = "pill"; pill.innerHTML = `<span class="dot"></span><span>Checking AI…</span>`; return; }
+    if (a === "checking") { pill.className = "pill"; pill.innerHTML = `<span class="dot"></span><span class="ai-t">Checking AI…</span>`; return; }
     if (a === "available") {
       if (!warmed) { warmed = true; setTimeout(() => void guide.warm(), 3000); }
       pill.className = "pill device";
-      pill.innerHTML = `<span class="dot"></span><span>On-device AI · works offline</span>`;
+      pill.innerHTML = `<span class="dot"></span><span class="ai-t">On-device AI · works offline</span>`;
     } else if (a === "downloadable" || a === "downloading") {
       pill.className = "pill";
-      pill.innerHTML = `<span class="dot"></span><span>Map &amp; sky data ·</span><button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button>`;
+      pill.innerHTML = `<span class="dot"></span><span class="ai-t">Map &amp; sky data · <button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button></span>`;
       $("dl").onclick = () => {
         $("dl").textContent = "getting on-device AI…";
         guide.prepare((f) => { const b = document.getElementById("dl"); if (b) b.textContent = `on-device AI ${Math.round(f * 100)}%`; }).then(showAi, showAi);
       };
     } else {
       pill.className = "pill cloud";
-      pill.innerHTML = `<span class="dot"></span><span>Map &amp; sky data · on-device AI needs Chrome</span>`;
+      // (no phone browser has Gemini Nano yet: there it is honestly a desktop Chrome feature)
+      pill.innerHTML = `<span class="dot"></span><span class="ai-t">Map &amp; sky data · ${opts.phone ? "on-device AI on desktop Chrome" : "on-device AI needs Chrome"}</span>`;
     }
   };
   showAi();
@@ -331,7 +337,7 @@ export function initShell(opts: ShellOptions) {
     $("cards").replaceChildren(); // one panel on the left at a time
     // planets, stars and the Moon open in the universe (the object swells up beside the panel); everything else is
     // turned to where it really is in the sky, and its facts branch off it there
-    if (t.kind !== "candidate" && u) { u.closeObject(); const d = u.annot.dirOf(t); if (d && mode !== "ar") u.turnToDir(d); }
+    if (t.kind !== "candidate" && u) { u.closeObject(); const d = u.annot.dirOf(t); if (d && mode !== "ar") u.turnToDir(d, undefined, lift()); }
     showCard(t, {
       data: opts.data, tz, guide, landmarks: () => universe()?.landmarks ?? [], now: () => universe()?.clock() ?? new Date(),
       observer: () => ({ lat: obs.lat, lon: obs.lon, elevationM: 0 }),
@@ -347,7 +353,7 @@ export function initShell(opts: ShellOptions) {
         const v = universe(); if (!v) return;
         closeCard(); v.closeObject();
         if (tt.kind === "candidate") setTimeout(() => v.turnTo(tt.cand.name), 50);
-        else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d); }
+        else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d, undefined, lift()); }
       },
       goTo,
       fly: (body) => { const v = universe(); if (!v) return; closeCard(); v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(body), 400); },
@@ -370,7 +376,7 @@ export function initShell(opts: ShellOptions) {
         const name = tt.kind === "candidate" ? tt.cand.name : tt.kind === "dso" ? (tt.dso.name || tt.dso.id) : tt.kind === "constellation" ? tt.name : "it";
         if (p.alt < 0) return `${name} is below the horizon now, ${Math.round(-p.alt)}° under the ${compass(p.az)} horizon`;
         if (mode === "ar") return `↗ Turn toward ${compass(p.az)}, ${Math.round(p.alt)}° up`;
-        if (tt.kind === "candidate") v.turnTo(tt.cand.name); else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d); }
+        if (tt.kind === "candidate") v.turnTo(tt.cand.name); else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d, undefined, lift()); }
         return `Turned to ${name}: ${Math.round(p.alt)}° up in the ${compass(p.az)}`;
       },
     });
@@ -492,7 +498,7 @@ async function ask(question: string, obs: Obs) {
     if (lm) {
       $("cards").replaceChildren(); document.body.classList.remove("asking");
       askOnOpen(question); u0.pick({ kind: "landmark", lm } as AnnotationTarget);
-      if (mode !== "ar") u0.turnToDir(dirFor(lm.bearing, lm.alt));
+      if (mode !== "ar") u0.turnToDir(dirFor(lm.bearing, lm.alt), undefined, lift());
       return;
     }
   }

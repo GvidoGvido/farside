@@ -28,6 +28,7 @@ import { haptics } from './haptics.js';
 import { Hands as HandsFx } from './hands.js';
 import { meteors } from './meteors.js';
 import { isPhone, nudgeNorth, zoomOverlay } from './phone.js';
+import { appWording, inputMode } from './wording.js';
 import { nextPass, type Pass } from './passes.js';
 import { setPlaceTz } from '../engine/place-tz.js';
 import { buildTrails, LAPSE_HOURS, LAPSE_SECONDS } from './timelapse.js';
@@ -290,13 +291,15 @@ export class ParallaxSystem extends createSystem({}) {
   }
   /** Closes the open object (its card was closed in the app). */
   closeObject() { this.closeInspect(); }
-  /** Turns the on-screen view smoothly to a direction in the scene. */
-  turnToDir(dir: THREE.Vector3, dur = 1.2) {
+  /** Turns the on-screen view smoothly to a direction in the scene (`above`: that far above the centre). */
+  turnToDir(dir: THREE.Vector3, dur = 1.2, above = 0) {
     if (!this.getView || this.phone) return false;
     const from = this.getView();
     let yaw = Math.atan2(-dir.x, -dir.z);
     yaw = from.yaw + ((((yaw - from.yaw) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
-    this.turn = { from, to: { yaw, pitch: THREE.MathUtils.clamp(Math.asin(dir.y), -1.3, 1.45) }, t0: this.t, dur };
+    // `above`: left that far up from the centre (a fraction of half the view's height), clear of a card below it
+    const lift = above ? Math.atan(above * Math.tan(((ctx.world.camera as THREE.PerspectiveCamera).fov * DEG) / 2)) : 0;
+    this.turn = { from, to: { yaw, pitch: THREE.MathUtils.clamp(Math.asin(dir.y) - lift, -1.3, 1.45) }, t0: this.t, dur };
     return true;
   }
   /** Opens the details of a named object (as if it had been clicked when locked on). */
@@ -394,7 +397,7 @@ export class ParallaxSystem extends createSystem({}) {
       let key = firebaseConfig.apiKey; try { key = localStorage.getItem('fs-maps-key') || key; } catch { /* blocked */ }
       // default: OpenStreetMap near you, Google's tiles beyond · ?tiles=google / ?tiles=osm: that one only · ?tiles=0: sky only
       const q = new URLSearchParams(location.search).get('tiles');
-      this.bd = backdrop(ctx.world.renderer, { mapsKey: key, phone: isPhone(), world: q === '0' ? 'none' : q === 'osm' ? 'osm' : q === 'google' ? 'google' : 'auto' });
+      this.bd = backdrop(ctx.world.renderer, { mapsKey: key, phone: isPhone(), ar: () => this.phone || document.body.classList.contains('phone'), world: q === '0' ? 'none' : q === 'osm' ? 'osm' : q === 'google' ? 'google' : 'auto' });
       ctx.world.scene.add(this.bd.quad);
       (window as unknown as { __bd?: Backdrop }).__bd = this.bd;
       if (this.wx.forecast) this.useForecast(this.wx.forecast);
@@ -586,7 +589,9 @@ export class ParallaxSystem extends createSystem({}) {
       const dock = id === 'guide-note' ? document.querySelector('main.dock') : null;
       if (dock) dock.prepend(el); else document.body.append(el);
     }
-    el.querySelector('b')!.textContent = text; el.querySelector('span')!.textContent = sub;
+    // (on a touch screen the headset's words read as a phone's: "pinch" is a tap there)
+    const w = (t: string) => (inputMode() === 'touch' ? appWording(t) : t);
+    el.querySelector('b')!.textContent = w(text); el.querySelector('span')!.textContent = w(sub);
     el.classList.toggle('on', !!text);
     return el;
   }
@@ -1162,16 +1167,16 @@ export class ParallaxSystem extends createSystem({}) {
   private setTut(n: number) {
     this.tut = n; this.tutT = this.t;
     // Farside is an app: the guide speaks about dragging, clicking and tapping (phone lines come from the recorded phone set)
-    const tap = this.phone ? 'Tap' : 'Click';
+    const touch = this.phone || inputMode() === 'touch', tap = touch ? 'Tap' : 'Click';
     const steps: [string, string, string][] = [
       [this.phone ? 'Point at a bright star or planet' : 'Drag a bright star or planet to the middle', 'it locks on by itself', 'Look at a bright star or a planet. It locks on by itself.'],
-      [`${tap} to open it`, this.phone ? 'anywhere on the screen' : 'anywhere in the sky', this.phone ? 'Now tap to open it.' : ''],
-      ['Drag to spin it', `${tap.toLowerCase()} again to close it`, this.phone ? 'Drag to spin it around. Tap to close it.' : ''],
+      [`${tap} to open it`, this.phone ? 'anywhere on the screen' : 'anywhere in the sky', touch ? 'Now tap to open it.' : ''],
+      ['Drag to spin it', `${tap.toLowerCase()} again to close it`, touch ? 'Drag to spin it around. Tap to close it.' : ''],
       [`${tap} to close`, '', ''],
       ['Ask anything below', 'or open Layers for all the stars, star drift and the Big Bang glow', ''],
     ];
     if (n >= steps.length) { this.tut = -1; this.say(''); try { localStorage.setItem('px-tut', 'done'); } catch { /* blocked */ } return; } // the tour is over
-    const [a, b, v] = steps[n]; this.say(a, b); if (v) narrator.hint(`line:tut-${n}${this.phone && n !== 0 ? '-phone' : ''}`); // waits for any reading to finish
+    const [a, b, v] = steps[n]; this.say(a, b); if (v) narrator.hint(`line:tut-${n}${touch && n !== 0 ? '-phone' : ''}`); // waits for any reading to finish
   }
   private tickTutorial() {
     // the tutorial ends by unfolding the sky into 3D space: the first minute goes from "your sky tonight" to "how deep it really is"
@@ -1937,6 +1942,14 @@ export class ParallaxSystem extends createSystem({}) {
     // phone: two fingers = match the overlay's zoom to the camera image; one finger sideways = nudge north
     const touches = new Map<number, { x: number; y: number }>(); let spread = 0, multi = false, nx = 0, dialDrag = false;
     const gap = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    // a pinch on screen (k > 1: the fingers closing, zooming out): the object, 3D space or the view's field, as the wheel does
+    let outPinch = 0;
+    const pinchZoom = (k: number) => {
+      if (this.inspect) { this.inspect.zoom = THREE.MathUtils.clamp(this.inspect.zoom / k, 0.5, 2.4); this.zoomUsed(); return; }
+      if (this.unfold > 0.5) { this.uniScale = THREE.MathUtils.clamp(this.uniScale / k, 0.25, 8); return; }
+      if (k > 1 && cam.fov >= 89.9 && !this.inSpace) { outPinch += k - 1; if (outPinch > 0.35) { outPinch = 0; window.dispatchEvent(new CustomEvent('farside:map')); } } else outPinch = 0;
+      cam.fov = THREE.MathUtils.clamp(cam.fov * k, 12, 90); cam.updateProjectionMatrix();
+    };
     el.addEventListener('pointerdown', (e) => {
       if (e.pointerType === 'touch') { touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); if (touches.size === 2) { spread = gap(); multi = true; } }
       if (touches.size > 1) return;
@@ -1946,10 +1959,17 @@ export class ParallaxSystem extends createSystem({}) {
       if (!this.phone && this.epoch.on) { const u = this.epoch.uAt(e.clientX, e.clientY, cam, innerWidth, innerHeight, true); if (u != null) { dialDrag = true; this.epoch.grabbed = true; this.epoch.setU(u); el.style.cursor = 'grabbing'; } }
     });
     el.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); });
+    // a finger that lands on a label (they cover much of a phone's view) still looks round when it moves: the view takes
+    // the touch; a tap there still opens the label (the view's own tap goes to what is under the finger)
+    document.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch' || ctx.world.session || this.phone || !(e.target as HTMLElement).closest?.('#annot')) return;
+      el.dispatchEvent(new PointerEvent('pointerdown', e));
+    });
     el.addEventListener('pointermove', (e) => {
       if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.phone && touches.size === 2) { const g = gap(); if (spread > 20 && g > 20) zoomOverlay(spread / g); spread = g; return; }
-      if (this.phone && multi) return;
+      // two fingers: in the camera mode they match the overlay's zoom to the camera image; on screen they zoom like the wheel
+      if (touches.size === 2) { const g = gap(); if (spread > 20 && g > 20) { if (this.phone) zoomOverlay(spread / g); else pinchZoom(spread / g); } spread = g; return; }
+      if (multi) return;
       if (this.phone && down && this.epoch.on) { this.epoch.pushU((e.clientX - nx) / innerWidth * 1.6); nx = e.clientX; return; }
       if (this.phone && down && !this.inspect && Math.abs(e.clientX - down.x) > 18) {
         const degPerPx = 2 * Math.atan(Math.tan(cam.fov * DEG / 2) * cam.aspect) / DEG / innerWidth;
