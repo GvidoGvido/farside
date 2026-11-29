@@ -135,8 +135,9 @@ export function google3d(key: string): Google3D {
       routeEls = [];
       if (!r || r.path.length < 2 || !lib.Polyline3DElement) return;
       const path = r.path.map((p) => ({ lat: p.lat, lng: p.lng }));
-      // the way: a pale blue band with a dark edge, on the ground; where a building or a hill is in front, it's hidden
-      const line = new lib.Polyline3DElement({ altitudeMode: 'CLAMP_TO_GROUND', strokeColor: 'rgba(150, 190, 255, 0.95)', strokeWidth: 9, outerColor: 'rgba(12, 24, 52, 0.75)', outerWidth: 0.35, drawsOccludedSegments: false, zIndex: 10 });
+      // the way: a bright cyan band with a dark edge, on the ground (that cyan is kept bright at night: see backdrop.ts);
+      // where a building or a hill is in front, it's hidden
+      const line = new lib.Polyline3DElement({ altitudeMode: 'CLAMP_TO_GROUND', strokeColor: '#00e5ff', strokeWidth: 9, outerColor: 'rgba(8, 20, 40, 0.85)', outerWidth: 0.3, drawsOccludedSegments: false, zIndex: 10 });
       // (the property was renamed from coordinates to path; set both)
       try { (line as unknown as { path: unknown }).path = path; } catch { /* older */ }
       try { (line as unknown as { coordinates: unknown }).coordinates = path; } catch { /* newer */ }

@@ -311,14 +311,20 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
           // drawn here (not shown through from behind): its frame and the outline cut from it are always the same frame
           // (shown behind, the cut lagged a frame and Google's own sky flashed down one side of every tower as you turned)
           float A = mix(1.0, cov + (1.0 - sky) * haze, uK), m = mix(1.0, mix(1.0, cov, sky), uK);
-          vec3 own = gFilter(texture2D(uG, vUv).rgb) * (1.0 - A);
+          // (the walking route Google draws, in a cyan nothing else in its photographs has, kept as bright as it is: graded
+          // for the night with the ground, it went dark and the way was lost)
+          vec3 raw = texture2D(uG, vUv).rgb;
+          float route = smoothstep(0.32, 0.2, raw.r) * smoothstep(0.62, 0.78, raw.g) * smoothstep(0.72, 0.86, raw.b) * step(raw.b - raw.g, 0.3);
+          vec3 own = mix(gFilter(raw), raw, route) * (1.0 - A);
           // Google's sky below Farside's outline of the land (a far shore or ridge a little lower in Google's world): the
           // sky just above it continued down, so no strip of Google's own sky shows along the horizon
           float S2 = 0.0; vec3 above = vec3(0.0);
           if (sky < 0.5) {
             float gs = gSky(vUv);
-            if (gs > 0.01) for (int k = 1; k <= 12; k++) {
-              vec2 q = vUv + vec2(0.0, float(k) * 3.0 * uPx.y);
+            // (as far as ~430 px: turning fast, Google's frame trails the view and the strip of its own sky between its
+            // horizon and Farside's grew past the 36 px this used to reach, flashing blue along the skyline)
+            if (gs > 0.01) for (int k = 1; k <= 30; k++) {
+              float fk = float(k); vec2 q = vUv + vec2(0.0, (4.0 * fk + 0.35 * fk * fk) * uPx.y); // finer near the horizon, out to ~430 px
               vec4 t = texture2D(uMap, q);
               if (S2 < 0.001 && t.a > 0.003) {
                 float sq = gSky(q), cq = mix(clamp(1.0 - t.a, 0.0, 1.0), 1.0, uSkyOpaque) * sq;
@@ -918,10 +924,12 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const skyG = skyCv.getContext('2d', { willReadFrequently: true })!;
   let lutN = 0, lutOk = false; const lutV = new THREE.Vector3();
   /** Google's skyline by direction (radians above the horizon; -9 = not seen yet), measured from its frame. */
+  let nightLight = (() => { try { return localStorage.getItem('fs-nightlight') === 'on'; } catch { return false; } })(); // see nightLight in the API
   const gSky = new Float32Array(BINS).fill(-9);
   (window as unknown as { __gSky?: Float32Array; __tSky?: Float32Array }).__gSky = gSky; // test hooks
   (window as unknown as { __tSky?: Float32Array }).__tSky = tSky;
   const gSkyAt = new THREE.Vector2();
+  const lutQ = new THREE.Quaternion();
   function measureSky(gf: HTMLCanvasElement) {
     const W = skyCv.width, H = skyCv.height;
     try { skyG.drawImage(gf, 0, 0, W, H); } catch { lutOk = false; return; }
@@ -1203,6 +1211,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       g3d?.setRoute(r ? { path: r.ll.map((p) => ({ lat: p.lat, lng: p.lon })), next: r.next ? { lat: r.next.lat, lng: r.next.lon, label: r.next.label } : null, dest: { lat: r.dest.lat, lng: r.dest.lon, label: r.dest.label } } : null);
       buildRouteMesh();
     },
+    /** At night, the ground lit up enough to see where you are (Layers: "Light up the ground"). */
+    get nightLight() { return nightLight; },
+    set nightLight(on: boolean) { nightLight = on; },
     /** True when the route is drawn by Google's viewer (its own pins too). */
     get routeByGoogle() { return photo(); },
     /** Google's 3D Maps is the ground (behind the canvas): the canvas must stay clear where it shows. */
@@ -1385,13 +1396,14 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
           g3d.setCamera({ lat: at.lat - camera.position.z / 111320, lng: at.lon + camera.position.x / (111320 * cosL), alt: camera.position.y, heading, tilt, fov: camera.fov });
           // at night still a moonlit view of where you are (darkened to the photo's black, nothing could be seen): a floor
           // of light, brighter with the Moon up, cool and greyed the way the eye sees by moonlight
-          const nightK = cu.get('uNight')!.value as number, floor = 0.17 + (moonAlt > 3 ? 0.12 * o.moonLit : 0);
+          // ("Light up the ground" in Layers: a brighter floor, less grey, to see where you are at night)
+          const nightK = cu.get('uNight')!.value as number, floor = nightLight ? 0.42 : 0.17 + (moonAlt > 3 ? 0.12 * o.moonLit : 0);
           const gk = Math.max(Math.pow(groundK, 0.8), floor * nightK + Math.pow(groundK, 0.8) * (1 - nightK));
           // an overcast day flattens and greys the light: Google's picture (taken in sunshine) too, and its blue sky in any
           // sliver where Farside's outline of the land is only close to Google's then reads as the same grey sky
           const ov = THREE.MathUtils.smoothstep(skyCover, 0.55, 0.85) * (1 - nightK);
-          (alphaMat.uniforms.uF.value as THREE.Vector4).set(gk * (1 - 0.08 * ov), (1 - 0.6 * nightK) * (1 - 0.6 * ov), (-12 * nightK * Math.PI) / 180, 1 + 0.12 * nightK - 0.12 * ov);
-          g3d.setFilter(`${g3dBlur > 0.3 ? `blur(${g3dBlur.toFixed(1)}px) ` : ''}brightness(${(gk * (1 - 0.08 * ov)).toFixed(3)}) saturate(${((1 - 0.6 * nightK) * (1 - 0.6 * ov)).toFixed(2)}) hue-rotate(${(-12 * nightK).toFixed(1)}deg) contrast(${(1 + 0.12 * nightK - 0.12 * ov).toFixed(2)})`);
+          (alphaMat.uniforms.uF.value as THREE.Vector4).set(gk * (1 - 0.08 * ov), (1 - (nightLight ? 0.25 : 0.6) * nightK) * (1 - 0.6 * ov), (-12 * nightK * Math.PI) / 180, 1 + 0.12 * nightK - 0.12 * ov);
+          g3d.setFilter(`${g3dBlur > 0.3 ? `blur(${g3dBlur.toFixed(1)}px) ` : ''}brightness(${(gk * (1 - 0.08 * ov)).toFixed(3)}) saturate(${((1 - (nightLight ? 0.25 : 0.6) * nightK) * (1 - 0.6 * ov)).toFixed(2)}) hue-rotate(${(-12 * nightK).toFixed(1)}deg) contrast(${(1 + 0.12 * nightK - 0.12 * ov).toFixed(2)})`);
         } }
       cu.get('uInvProj')!.value.copy(camera.projectionMatrixInverse); cu.get('uCamWorld')!.value.copy(camera.matrixWorld);
       const ov = clouds.atmosphereOverlay; cu.get('uOverlay')!.value = ov?.map ?? null; cu.get('uHasOverlay')!.value = ov ? 1 : 0;
@@ -1475,7 +1487,10 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       alphaMat.uniforms.uKey.value = keyed ? 1 : 0; opaqueQuad.visible = keyed && alphaQuad.visible;
       alphaMat.blendSrc = keyed ? THREE.OneFactor : THREE.ZeroFactor; alphaMat.blendDst = keyed ? THREE.SrcAlphaFactor : THREE.SrcColorFactor;
       g3d?.setVeiled(keyed);
-      if (keyed && ++lutN % 10 === 1) measureSky(gf!);
+      // (and at once whenever the view has turned a few degrees: Google's pale sky at the horizon is told from its
+      // buildings by the sky's colour at each height, and a table measured before a turn didn't know the heights now in
+      // view: strips of Google's own sky popped up along the skyline as you looked around)
+      if (keyed && (++lutN % 10 === 1 || lutQ.angleTo(camera.quaternion) > 0.05)) { measureSky(gf!); lutQ.copy(camera.quaternion); }
       alphaMat.uniforms.uLutOn.value = keyed && lutOk ? 1 : 0;
       const hid: THREE.Object3D[] = [];
       if (keyed) osm!.group.traverse((m) => { if (m.name === 'osm-buildings' && m.visible) { m.visible = false; hid.push(m); } });

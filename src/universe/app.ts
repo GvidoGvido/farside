@@ -157,7 +157,8 @@ export class ParallaxSystem extends createSystem({}) {
     this.sky = buildSky(data, tex, px);
     world.scene.add(this.sky.sky, this.sky.local, this.hud, this.dock, this.epoch.hud);
     // the whole view smears as it turns (planets, Sun, stars and ground together); the backdrop's own blur stays off
-    installMotionBlur(ctx.world.renderer, () => this.blurOn && !this.reduceMotion && !this.phone && !ctx.world.session && !this.bd?.photoReal);
+    // (only out in 3D space: on the ground the stars streaked across the sky whenever the view turned, as if jumping to warp)
+    installMotionBlur(ctx.world.renderer, () => this.blurOn && !this.reduceMotion && !this.phone && !ctx.world.session && !this.bd?.photoReal && this.unfold > 0.5);
     this.annot = new Annotator(data, this.sky);
     this.annot.blocks = (w, m) => { if (!this.land.group.visible || !this.bd?.ready) return false; return this.bd.blocks(this.annotTmp.copy(w).transformDirection(this.annotInv), m); };
     this.annot.behindPhoto = (w) => { if (!this.land.group.visible || !this.bd?.ready) return false; return this.bd.behindPhoto(this.annotTmp.copy(w).transformDirection(this.annotInv)); };
@@ -876,6 +877,9 @@ export class ParallaxSystem extends createSystem({}) {
         this.clickQueued = false;
         const hit = this.annot.at(at.x, at.y) ?? this.candidateAt(at.x, at.y);
         if (hit && this.t - this.lastToggle > 0.4) { this.lastToggle = this.t; sfx.tick(); if (hit.kind === 'candidate' && this.lock === hit.cand) this.openInspect(this.lock, d); else this.pick(hit); }
+        // a click on nothing (the open sky, the ground, no label): what was open folds away, its card and the facts
+        // branching from it
+        else if (!hit && this.t - this.lastToggle > 0.4) window.dispatchEvent(new CustomEvent('farside:closed'));
       }
       if (art && this.longQueued) { this.longQueued = false; this.travelToLock(); }
       else if ((hands.pinchStart || this.clickQueued) && this.lock && this.t - this.lastToggle > 0.4) { this.lastToggle = this.t; this.openInspect(this.lock, d); }
