@@ -11,6 +11,7 @@ import { sfx } from './sfx.js';
 import type { Observer } from './astro.js';
 import { isPhone, startPhoneAR } from './phone.js';
 import { initShell } from '../app/shell.js';
+import { initMobile } from '../app/mobile.js';
 import { setInputMode } from './wording.js';
 import { keepHome, lastSaved, registerOffline, wireSaveButton } from '../app/offline.js';
 
@@ -76,6 +77,7 @@ export function placeSearch(into: HTMLElement, obs: Observer, after?: (label: st
 
 const $ = (id: string) => document.getElementById(id)!;
 registerOffline();
+initMobile({ phone: isPhone() });
 let ctxObs: Observer;
 const container = $('scene-container') as HTMLDivElement;
 const meta = $('meta');

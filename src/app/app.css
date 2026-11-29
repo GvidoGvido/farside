@@ -15,7 +15,8 @@
   --sans: 'Google Sans Flex', 'Google Sans', system-ui, -apple-system, sans-serif; --mono: ui-monospace, 'SF Mono', Menlo, monospace;
   --r: 16px; --r-l: 24px;
   --shadow: 0 24px 64px rgba(0, 0, 0, .35);
-  --safe-t: env(safe-area-inset-top); --safe-b: env(safe-area-inset-bottom);
+  --safe-t: env(safe-area-inset-top); --safe-b: env(safe-area-inset-bottom); --safe-l: env(safe-area-inset-left); --safe-r: env(safe-area-inset-right);
+  --kb: 0px; --vvh: 100dvh; /* the soft keyboard's height and the height left visible (src/app/mobile.ts) */
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: #07080a; color: var(--ink); font: 400 15px/1.45 var(--sans); letter-spacing: .01em; overflow: hidden; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
@@ -24,6 +25,8 @@ button { -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 2px solid rgba(var(--accent-rgb), .75); outline-offset: 2px; }
 ::selection { background: rgba(var(--accent-rgb), .35); }
 #scene-container { position: fixed; inset: 0; }
+/* touch screens: a drag on the view looks round and two fingers zoom (the browser must not take them as a page pan) */
+#scene-container canvas, #annot .a { touch-action: none; }
 
 /* ---------------------------------------------------------------- start screen: a centred hero over the world */
 #intro { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: clamp(24px, 6vw, 72px); padding-bottom: calc(clamp(24px, 5vw, 56px) + var(--safe-b)); pointer-events: none; z-index: 3;
@@ -81,6 +84,7 @@ button.pill[aria-expanded="true"] { background: var(--solid); color: var(--solid
 .pill.cloud .dot { background: var(--cloud); }
 .pill a, .pill button.link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: none; font: inherit; }
 .pill a:hover, .pill button.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ai-t .link { margin-left: 4px; }
 
 /* ---------------------------------------------------------------- sheets: Layers and Travel */
 .sheet { position: fixed; top: calc(66px + var(--safe-t)); right: 16px; z-index: 6; border-radius: var(--r-l); background: var(--glass-2); border: 1px solid var(--hair); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: var(--shadow); animation: drop .2s ease-out; }
@@ -372,3 +376,158 @@ body.ar #film::after { background: radial-gradient(ellipse at 50% 45%, transpare
 body.mapping #chips, body.mapping #map-credit, body.mapping #guide-note, body.mapping #toast-note, body.mapping #annot, body.mapping #branches { display: none; }
 body.mapping #map-btn { background: var(--solid); color: var(--solid-ink); border-color: transparent; }
 @media (max-width: 640px) { #map .m-side { top: auto; bottom: calc(150px + var(--safe-b)); transform: none; } }
+
+/* ---------------------------------------------------------------- phones (src/app/mobile.ts keeps --kb, --vvh, body.kb)
+   Portrait: a two-row app bar (Farside · the AI dot · Map · Layers, then the view tabs), the ask bar at the foot with the
+   map credit under it, sheets from the bottom, one panel at a time. Short landscape screens: one row, the card at the side. */
+@media (max-width: 760px), (max-height: 500px) {
+  #appbar { top: calc(10px + var(--safe-t)); left: calc(14px + var(--safe-l)); right: calc(14px + var(--safe-r)); gap: 8px; row-gap: 8px; flex-wrap: wrap; }
+  .where { display: none; }
+  .brand { font-size: 17px; }
+  .right { order: 2; gap: 6px; }
+  .pill { height: 44px; padding: 0 15px; font-size: 14.5px; }
+  .modes { position: static; transform: none; order: 3; padding: 3px; }
+  .modes button { height: 40px; padding: 0 15px; font-size: 14.5px; }
+  #home-btn { order: 4; margin-right: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  /* the AI status: a dot; tap it for its words */
+  #ai { position: relative; width: 44px; padding: 0; justify-content: center; cursor: pointer; background: var(--glass); border-color: var(--hair); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); text-shadow: none; }
+  #ai .dot { width: 9px; height: 9px; }
+  #ai .ai-t, #ai span:last-child { display: none; max-width: none; }
+  #ai.open { background: var(--fill-3); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  #ai.open .ai-t { display: block; position: fixed; top: calc(62px + var(--safe-t)); right: calc(14px + var(--safe-r)); width: min(300px, calc(100vw - 28px)); padding: 12px 16px; border-radius: var(--r); background: var(--glass-2); border: 1px solid var(--hair-2); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: var(--shadow); white-space: normal; font-size: 14px; line-height: 1.45; color: var(--ink); animation: drop .18s ease-out; z-index: 7; }
+  #ai.open .ai-t .link { margin: 0; padding: 6px 0 0; display: block; min-height: 32px; }
+  /* touch: targets of 44 px, no zoom-in on a focused field (iOS zooms under 16 px) */
+  input, .obs-input { font-size: 16px !important; }
+  .card .x { width: 44px; height: 44px; font-size: 24px; margin: -12px -14px 0 8px; }
+  .actions button, #obj-panel .suggest button, #obj-panel .msg .acts button { min-height: 40px; }
+  .hint { display: none !important; }
+
+  /* the foot: the ask bar, the map credit under it (it must stay readable, and never under the bar) */
+  .dock { width: calc(100% - 24px - var(--safe-l) - var(--safe-r)); bottom: calc(12px + var(--safe-b)); gap: 10px; }
+  body:has(#map-credit:not([hidden])) .dock { bottom: calc(38px + var(--safe-b)); }
+  #map-credit { left: calc(12px + var(--safe-l)); right: calc(12px + var(--safe-r)); bottom: calc(5px + var(--safe-b)); max-width: none; text-align: center; font-size: 9.5px; line-height: 1.25; max-height: 26px; overflow: hidden; }
+  body.obj-open #map-credit { display: none; }
+  .ask { padding: 5px 5px 5px 18px; }
+  .ask button { height: 44px; padding: 0 18px 0 14px; }
+  .chips { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; pointer-events: auto !important; margin: 0 -12px; padding: 0 12px; scroll-padding: 0 12px; -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent); mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 12px), transparent); }
+  .chips::-webkit-scrollbar { display: none; }
+  .chips button { flex: none; min-height: 42px; white-space: nowrap; }
+  /* the keyboard up: the bar (and whatever sits on it) rides on top of it */
+  body.kb .dock, body.kb:has(#map-credit:not([hidden])) .dock { bottom: calc(var(--kb) + 8px); }
+  body.kb .chips, body.kb #guide-note { display: none !important; }
+  #travel { max-height: min(46vh, 420px, calc(var(--vvh) - 190px)); }
+  /* (and the bar and what it opened, or the card, get the whole height left: the app bar steps aside while you type) */
+  body.kb #appbar, body.kb #branches, body.kb #toast-note { visibility: hidden; }
+  body.kb #travel, body.kb #reply .card { max-height: calc(var(--vvh) - 84px); }
+  #reply .card { max-height: min(46vh, 440px, calc(var(--vvh) - 200px)); padding: 16px 18px; }
+  #travel .t-list button { min-height: 46px; align-items: center; }
+  /* the tour's pill steps aside for the sheets and answers over the bar */
+  body:has(#travel:not([hidden])) #guide-note, body:has(#reply > *) #guide-note { display: none !important; }
+  #guide-note b { font-size: 13.5px; }
+  #toast-note { top: calc(120px + var(--safe-t)); }
+  #overlay-ctl { top: calc(118px + var(--safe-t)); left: calc(14px + var(--safe-l)); }
+  #overlay-ctl label { min-height: 36px; }
+  body.phone.ar #toast-note { top: calc(214px + var(--safe-t)); }
+
+  /* Layers: a sheet from the bottom (swipe it down, tap outside, or tap Layers again), over the bar */
+  #tools.sheet { top: auto; left: calc(var(--safe-l)); right: calc(var(--safe-r)); bottom: 0; width: auto; max-height: min(74vh, calc(var(--vvh) - 80px)); overflow-y: auto; overscroll-behavior: contain;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); padding: 26px 10px calc(12px + var(--safe-b)); border-radius: var(--r-l) var(--r-l) 0 0; border-bottom: 0; animation: rise .25s cubic-bezier(.2, .8, .2, 1); z-index: 8; }
+  #tools.sheet::before { content: ''; position: absolute; top: 9px; left: 50%; width: 38px; height: 5px; margin-left: -19px; border-radius: 3px; background: var(--hair-2); }
+  #tools button { min-height: 52px; }
+  body:has(#tools:not([hidden])) .dock, body:has(#tools:not([hidden])) #map-credit, body:has(#tools:not([hidden])) #guide-note { display: none !important; }
+
+  /* the map: the view tabs step aside (the map has its own way back), its controls clear of the bar */
+  body.mapping #appbar .modes, body.mapping #home-btn { display: none; }
+  #map .m-top { top: calc(64px + var(--safe-t)); left: calc(14px + var(--safe-l)); right: calc(14px + var(--safe-r)); gap: 6px; }
+  #map .m-top .pill { height: 40px; font-size: 13.5px; padding: 0 14px; }
+  #map .m-side { right: calc(12px + var(--safe-r)); top: auto; transform: none; bottom: calc(96px + var(--safe-b)); }
+  #map .m-scale { left: calc(14px + var(--safe-l)); bottom: calc(100px + var(--safe-b)); }
+  #map .m-credit { left: calc(12px + var(--safe-l)); right: calc(12px + var(--safe-r)); bottom: calc(5px + var(--safe-b)); text-align: center; font-size: 9.5px; }
+  body.mapping .dock, body.mapping:has(#map-credit:not([hidden])) .dock { bottom: calc(30px + var(--safe-b)); }
+  body.mapping.kb .dock, body.mapping.kb:has(#map-credit:not([hidden])) .dock { bottom: calc(var(--kb) + 8px); }
+  #map .m-pop-a button { height: 42px; padding: 0 18px; }
+  /* a picked place's card: above the bar, clear of the top controls (the pin on the map shows where) */
+  #map .m-pop { transform: none !important; left: calc(12px + var(--safe-l)); right: calc(12px + var(--safe-r)); top: auto; bottom: calc(96px + var(--safe-b)); max-width: none; animation: rise .2s ease-out; }
+  #map:has(.m-pop:not([hidden])) .m-side, #map:has(.m-pop:not([hidden])) .m-scale { display: none; }
+}
+/* portrait phones: the object's card is a sheet from the bottom, the ask bar gives way to its own */
+@media (max-width: 899px) and (min-height: 501px) {
+  body.preview.obj-open .dock, body.obj-open #toast-note { display: none !important; }
+  #obj-panel { left: var(--safe-l); right: var(--safe-r); max-height: min(58vh, calc(var(--vvh) - 24px)); max-height: min(58dvh, calc(var(--vvh) - 24px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+  #obj-panel header { padding: 26px 20px 12px; }
+  #obj-panel header::before { content: ''; position: absolute; top: 9px; left: 50%; width: 38px; height: 5px; margin-left: -19px; border-radius: 3px; background: var(--hair-2); }
+  #obj-panel header .x { top: 12px; right: 10px; }
+  #obj-panel h2 { font-size: 26px; }
+  #obj-panel .go { margin-top: 14px; }
+  #obj-panel .scroll { flex: none; overflow: visible; padding: 0 20px 12px; }
+  #obj-panel .suggest { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 12px 20px 0; }
+  #obj-panel .suggest::-webkit-scrollbar { display: none; }
+  #obj-panel .suggest button { flex: none; white-space: nowrap; }
+  #obj-panel .talk { position: sticky; bottom: 0; margin: 0; padding: 10px 14px calc(12px + var(--safe-b)); border-radius: 0; background: var(--glass-2); border: 0; backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); }
+  #obj-panel .talk:focus-within { border: 0; }
+  #obj-panel .talk input { height: 44px; background: var(--fill); border-radius: 999px; padding: 0 16px; }
+  #obj-panel .talk button { height: 44px; }
+  /* the keyboard up: the card sits on it, as tall as what is left */
+  body.kb #obj-panel { bottom: var(--kb); max-height: calc(var(--vvh) - 12px); padding-bottom: 0; }
+  body.kb #obj-panel .talk { padding-bottom: 10px; }
+  #cards { left: calc(12px + var(--safe-l)); right: calc(12px + var(--safe-r)); }
+}
+/* short landscape phones: one row on top, the card at the side (as on a laptop), the ask bar gives way to it */
+@media (max-height: 500px) {
+  #appbar { flex-wrap: nowrap; }
+  .brand { margin-right: 4px; }
+  .modes { order: 1; margin-right: auto; }
+  #home-btn { order: 1; }
+  .right { order: 2; }
+  #toast-note { top: calc(66px + var(--safe-t)); }
+  .chips { display: none !important; }
+  #guide-note { display: none !important; }
+  #travel { max-height: calc(var(--vvh) - 172px); }
+  #reply .card { max-height: calc(var(--vvh) - 172px); }
+  body.mapping:has(#reply > *) #map .m-top, body.mapping:has(#travel:not([hidden])) #map .m-top { display: none; }
+  .dock { width: min(560px, calc(100% - 24px - var(--safe-l) - var(--safe-r))); }
+  body.preview.obj-open .dock { display: none !important; }
+  #obj-panel { left: calc(12px + var(--safe-l)); right: auto; top: calc(62px + var(--safe-t)); bottom: auto; width: min(380px, 46vw); max-height: calc(100% - 74px - var(--safe-t)); max-height: calc(var(--vvh) - 74px - var(--safe-t)); border-radius: var(--r-l); border-bottom: 1px solid var(--hair); padding-bottom: 0; overflow-y: auto; scrollbar-width: none; }
+  #obj-panel header { padding: 16px 18px 10px; }
+  #obj-panel h2 { font-size: 24px; }
+  #obj-panel .scroll { flex: none; overflow: visible; padding: 0 18px 10px; }
+  #obj-panel .talk { position: sticky; bottom: 0; margin: 0; padding: 10px 12px 12px; border-radius: 0; background: var(--glass-2); border: 0; backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); }
+  #obj-panel .talk input { height: 44px; background: var(--fill); border-radius: 999px; padding: 0 16px; }
+  body.kb #obj-panel { top: 8px; max-height: calc(var(--vvh) - 16px); }
+  #cards { top: calc(62px + var(--safe-t)); bottom: auto; left: calc(12px + var(--safe-l)); right: auto; width: min(380px, 46vw); max-height: calc(100% - 150px); }
+  #map .m-top { top: calc(64px + var(--safe-t)); }
+  #map .m-side { bottom: auto; top: calc(64px + var(--safe-t)); flex-direction: column; }
+  #map .m-scale { bottom: calc(94px + var(--safe-b)); }
+  #map .m-pop { left: auto; width: min(340px, 50vw); bottom: calc(94px + var(--safe-b)); }
+  #tools.sheet { max-height: calc(var(--vvh) - 64px - var(--safe-t)); left: calc(60px + var(--safe-l)); right: calc(60px + var(--safe-r)); }
+}
+/* the start screen on a phone: fits a short screen, the buttons full width and easy to hit */
+@media (max-width: 760px) {
+  #intro { padding: calc(20px + var(--safe-t)) 18px calc(20px + var(--safe-b)); overflow-y: auto; align-items: start; }
+  #intro > div { margin: auto 0; } /* centred when it fits, from the top when it doesn't (never cut off above) */
+  h1 { font-size: 60px; margin: 12px 0 16px; }
+  .layers-list { margin-bottom: 24px; }
+  #intro .row { width: 100%; max-width: 420px; }
+  #intro .row button { flex: 1 1 100%; height: 52px; }
+  .meta { margin-top: 18px; }
+}
+@media (max-height: 500px) {
+  #intro { padding: calc(14px + var(--safe-t)) calc(24px + var(--safe-r)) calc(14px + var(--safe-b)) calc(24px + var(--safe-l)); overflow-y: auto; align-items: start; }
+  #intro > div { margin: auto 0; }
+  #intro h1 { font-size: 44px; margin: 6px 0 10px; }
+  .layers-list { margin-bottom: 14px; gap: 14px; grid-template-columns: repeat(3, 1fr); }
+  .layers-list li { font-size: 12.5px; line-height: 1.35; padding-top: 8px; }
+  #intro .row { width: 100%; max-width: 640px; flex-wrap: nowrap; }
+  #intro .row button { height: 46px; flex: 1 1 0; padding: 0 14px; font-size: 15px; white-space: nowrap; }
+  .meta { margin-top: 10px; font-size: 11.5px; line-height: 1.5; }
+}
+@media (max-width: 760px), (max-height: 500px) {
+  /* an answer or the places list over the map: its controls step aside under it */
+  body.mapping:has(#reply > *) #map .m-side, body.mapping:has(#reply > *) #map .m-scale,
+  body.mapping:has(#travel:not([hidden])) #map .m-side, body.mapping:has(#travel:not([hidden])) #map .m-scale { display: none; }
+}
+/* the narrowest phones (iPhone SE): an answer's steps keep their words readable, the timing tags give way */
+@media (max-width: 380px) {
+  .step { gap: 8px; }
+  .step .tag { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; font-size: 11px; padding: 2px 8px; }
+}

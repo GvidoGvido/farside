@@ -164,7 +164,10 @@ class GroundGain extends Effect {
  * OpenStreetMap everywhere; OpenStreetMap unavailable → Google everywhere; both → sky only.
  * 'google' / 'osm' = that one only (still falling back to the other); 'none' = sky only.
  */
-export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string; phone: boolean; world?: 'auto' | 'google' | 'osm' | 'none' }) {
+export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string; phone: boolean; world?: 'auto' | 'google' | 'osm' | 'none'; ar?: () => boolean }) {
+  // `phone` keeps the quality presets low (GPU, memory); `ar` is the camera mode, where the camera image is the ground
+  // and Google's viewer is never shown. A phone exploring on screen gets the same photo-real ground as a desktop.
+  const arNow = () => !!opts.ar?.();
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 1, 2e6);
   const worldToECEF = new THREE.Matrix4(), ecefToWorld = new THREE.Matrix4();
@@ -901,10 +904,10 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   }
   let g3d: Google3D | null = null, tilesRefused = false, g3dBlur = 0, sweepI = -1, sweepAt = 0, sweepH0 = 0, sweepDone = 0;
   const SWEEP_N = 8;
-  const photo = () => !!g3d && g3d.ok && source === 'osm' && !opts.phone;
+  const photo = () => !!g3d && g3d.ok && source === 'osm' && !arNow();
   function fallBack(why: string) {
     if (source !== 'google' && source !== 'hybrid') return;
-    if (/refused/.test(why)) { tilesRefused = true; if (!opts.phone && opts.mapsKey) g3d ??= google3d(opts.mapsKey); }
+    if (/refused/.test(why)) { tilesRefused = true; if (!arNow() && opts.mapsKey) g3d ??= google3d(opts.mapsKey); }
     console.info(`[farside] Google 3D tiles unavailable (${why}); ${g3d && !g3d.failed ? "Google's 3D Maps viewer over" : 'showing'} OpenStreetMap instead`);
     dropGoogle(); useOsm();
     // the free world gets its own time to be built before you arrive
@@ -915,7 +918,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   function groundProgress(): number {
       // (with Google's 3D Maps: also its own view drawn, at the place, and a moment to settle)
       if (source === 'osm' && osm) {
-        if (g3d && !g3d.failed && !opts.phone) return Math.min(osm.progress, !g3d.ok ? 0.4 : sweepI < SWEEP_N ? 0.5 + 0.4 * Math.max(0, sweepI) / SWEEP_N : g3d.steady && performance.now() - sweepDone > 1500 ? 1 : 0.92); // (and your own view redrawn after the look-round)
+        if (g3d && !g3d.failed && !arNow()) return Math.min(osm.progress, !g3d.ok ? 0.4 : sweepI < SWEEP_N ? 0.5 + 0.4 * Math.max(0, sweepI) / SWEEP_N : g3d.steady && performance.now() - sweepDone > 1500 ? 1 : 0.92); // (and your own view redrawn after the look-round)
         return osm.progress;
       }
       if (source === 'none' || failed) return 1;
@@ -991,7 +994,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     const world = opts.world ?? 'auto';
     if (world === 'none') return;
     // no key, or no connection (Google's tiles can't be saved): the free world, from what was saved for this place
-    if (world === 'osm' || !opts.mapsKey || !navigator.onLine || (tilesRefused && g3d && !g3d.failed)) { useOsm(); return; }
+    if (world === 'osm' || !opts.mapsKey || !navigator.onLine || (tilesRefused && (arNow() || (g3d && !g3d.failed)))) { useOsm(); return; }
     source = world === 'google' ? 'google' : 'hybrid';
     if (source === 'hybrid') {
       osm = osmWorld(lat, lon, { nearOnly: NEAR_M, onMesh: osmMesh });
@@ -1139,6 +1142,8 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     /** Renders the backdrop for this frame (call before the main render). */
     update(o: { blur?: boolean; visible: boolean; camLocal: THREE.Quaternion; fov: number; aspect: number; date: Date; moonLit: number; glow: number; up: number; timeScale: number; seeThrough: boolean; clouds: boolean }) {
+      // the camera mode took over (the camera image is the ground): Google's viewer goes, and its memory with it
+      if (g3d && arNow()) { g3d.dispose(); g3d = null; }
       // nothing of the world is shown until it is whole: before the street is found the eye sits at sea level, inside
       // the terrain, and the first coarse tiles are shards (the start screen showed all of it, flashing)
       // Shown once whole, and from then on stays shown at this place: turning the view only refines it (fading it out
