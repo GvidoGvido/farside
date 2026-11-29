@@ -63,3 +63,20 @@ body.mapping #nav-bar { display: none; }
 .card .route-say .tag { margin-left: 6px; }
 .card .actions button.primary { background: var(--solid); color: var(--solid-ink); }
 .card .actions button.primary:hover { background: #fff; }
+
+/* ---------------------------------------------------------------- phones (the layout in app.css's phones section) */
+@media (max-width: 760px), (max-height: 500px) {
+  #nav-sheet { width: calc(100vw - 24px - var(--safe-l, 0px) - var(--safe-r, 0px)); padding: 10px 10px 10px 14px; }
+  #nav-sheet .nv-acts button, #nav-bar button { min-height: 42px; }
+  #nav-sheet .nv-acts { gap: 6px; }
+  #nav-sheet .nv-acts button { padding: 0 12px; }
+  #nav-sheet .nv-sum { padding-right: 40px; }
+  #nav-sheet .nv-x { position: absolute; top: 2px; right: 2px; width: 44px; height: 44px; }
+  /* a route on the map: the answer under it keeps to a third of the screen, so the route shows between them */
+  body.routing #reply .card { max-height: min(32vh, calc(var(--vvh, 100vh) - 200px)); }
+  body.routing.kb #reply .card { max-height: calc(var(--vvh, 100vh) - 84px); }
+  #nav-bar { width: calc(100vw - 24px - var(--safe-l, 0px) - var(--safe-r, 0px)); }
+  #nav-bar .nv-simb { width: 42px; }
+  /* typing a question: the answer card gets the height; the summary steps aside, the bar moves up into the app bar's place */
+  body.kb #nav-sheet, body.kb #nav-mark, body.kb #nav-edge { display: none; }
+}

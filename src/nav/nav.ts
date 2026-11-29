@@ -88,9 +88,11 @@ export function createNav(ctx: NavCtx) {
     let top = 0;
     for (const sel of ["#appbar", "#map:not([hidden]) .m-top"]) {
       const e = document.querySelector<HTMLElement>(sel); if (!e) continue;
-      for (const c of Array.from(e.children) as HTMLElement[]) { const r = c.getBoundingClientRect(); if (r.height && r.bottom < innerHeight / 2) top = Math.max(top, r.bottom); }
+      // (not while it steps aside for the keyboard on a phone)
+      if (getComputedStyle(e).visibility === "hidden" || getComputedStyle(e).display === "none") continue;
+      for (const c of Array.from(e.children) as HTMLElement[]) { const r = c.getBoundingClientRect(); if (r.height && r.bottom < innerHeight / 2 && getComputedStyle(c).display !== "none") top = Math.max(top, r.bottom); }
     }
-    el.style.top = `${Math.round(Math.max(top, 50) + 10)}px`;
+    el.style.top = `${Math.round(Math.max(top, 0) + 10)}px`;
   }
 
   // ---------------------------------------------------------------- planning
@@ -137,7 +139,7 @@ export function createNav(ctx: NavCtx) {
     ctx.map()?.fit(plan.ll, { top: (sb ? sb.bottom : 60) + 12, bottom: lower - 12 });
   }
   function clear() {
-    stop(); plan = null; sheet.hidden = true; say = "";
+    stop(); plan = null; sheet.hidden = true; say = ""; document.body.classList.remove("routing");
   }
   const climbText = (r: Route) => `↑ ${Math.round(r.up / 5) * 5} m  ↓ ${Math.round(r.down / 5) * 5} m`;
   function nextTurn(): { t: Turn | null; d: number } {
@@ -146,6 +148,7 @@ export function createNav(ctx: NavCtx) {
     return { t, d: (t ? t.along : plan.route.distance) - along };
   }
   function renderSheet() {
+    document.body.classList.toggle("routing", !!plan && !active);
     if (!plan) { sheet.hidden = true; return; }
     const r = plan.route, left = Math.max(0, r.distance - along), k = r.distance ? left / r.distance : 0;
     sheet.hidden = false; placeTop(sheet);
@@ -323,6 +326,9 @@ export function createNav(ctx: NavCtx) {
     }
   }
   requestAnimationFrame(frame);
+  // the app bar wraps, steps aside for the keyboard, comes back: kept clear of it
+  const replace = () => { if (!sheet.hidden) placeTop(sheet); if (!bar.hidden) placeTop(bar); };
+  addEventListener("resize", replace); window.visualViewport?.addEventListener("resize", () => setTimeout(replace, 60));
 
   // ---------------------------------------------------------------- on the map
   function drawMap(d: { g: CanvasRenderingContext2D; toScreen(lat: number, lon: number): { x: number; y: number } }) {

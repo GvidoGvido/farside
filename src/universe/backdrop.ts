@@ -1128,8 +1128,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     walkTo(x: number, z: number) {
       if (!walk) {
         const h0 = terrainH(eyeXZ.x, eyeXZ.y);
-        if (ground === null || h0 === null) { eyeXZ.set(x, z); return false; }
-        walk = { g0: ground, h0: Math.max(h0, 0) };
+        if (h0 === null) { eyeXZ.set(x, z); return false; }
+        // (no ground measured, as on a phone, where the camera is the view: the terrain's own height stands in)
+        walk = { g0: ground ?? Math.max(h0, 0), h0: Math.max(h0, 0) };
       }
       eyeXZ.set(x, z); walkGround(); return true;
     },
