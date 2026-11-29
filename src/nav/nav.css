@@ -1,0 +1,65 @@
+/* Walking navigation (src/nav/nav.ts): the route's summary on the map, the guidance bar and the turn marker in the
+   3D view. Built on the app's tokens (app.css); works down to 360 px wide. */
+
+/* ---------------------------------------------------------------- on the map: summary, next turn, Start */
+#nav-sheet { position: fixed; z-index: 4; left: 50%; top: calc(66px + var(--safe-t)); transform: translateX(-50%); width: min(460px, calc(100vw - 32px));
+  padding: 12px 14px 12px 16px; border-radius: var(--r); background: var(--glass-2); border: 1px solid var(--hair-2); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur);
+  box-shadow: var(--shadow); animation: drop .2s ease-out; }
+body:not(.mapping) #nav-sheet { display: none; }
+#nav-sheet .nv-sum { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: 14px; color: var(--dim); }
+#nav-sheet .nv-sum b { font: 600 19px/1.2 var(--sans); color: var(--ink); letter-spacing: -.01em; }
+#nav-sheet .nv-sum .nv-time { color: var(--ink); font-weight: 500; }
+#nav-sheet .nv-sum .nv-time::before, #nav-sheet .nv-sum .nv-climb::before { content: '·'; margin-right: 10px; color: var(--faint); }
+#nav-sheet .nv-x { margin-left: auto; align-self: center; width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--faint); font-size: 20px; line-height: 1; cursor: pointer; }
+#nav-sheet .nv-x:hover { background: var(--fill-2); color: var(--ink); }
+#nav-sheet .nv-next { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; color: var(--ink); }
+#nav-sheet .nv-say { margin-top: 6px; font-size: 13px; line-height: 1.45; color: var(--dim); }
+#nav-sheet .nv-acts { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+#nav-sheet .nv-acts button { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--hair-2); background: var(--fill-2); color: var(--ink); font: 500 13.5px var(--sans); cursor: pointer; transition: background .15s; }
+#nav-sheet .nv-acts button:hover { background: var(--fill-3); }
+#nav-sheet .nv-acts button.primary { background: var(--solid); color: var(--solid-ink); border-color: transparent; }
+#nav-sheet .nv-acts button.primary:hover { background: #fff; }
+
+.nv-arrow { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: rgba(var(--accent-rgb), .18); color: var(--accent); transition: transform .25s ease-out; }
+.nv-arrow svg { width: 22px; height: 22px; fill: currentColor; }
+.nv-arrow.sm { width: 26px; height: 26px; }
+.nv-arrow.sm svg { width: 15px; height: 15px; }
+
+/* ---------------------------------------------------------------- in the view: the guidance bar */
+#nav-bar { position: fixed; z-index: 5; left: 50%; top: calc(66px + var(--safe-t)); transform: translateX(-50%); width: min(520px, calc(100vw - 24px));
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 10px 10px 12px; border-radius: var(--r-l); background: var(--glass-2); border: 1px solid var(--hair-2);
+  backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: var(--shadow); animation: drop .2s ease-out; }
+body.mapping #nav-bar { display: none; }
+#nav-bar .nv-arrow { width: 46px; height: 46px; background: var(--accent); color: var(--solid-ink); transition: none; }
+#nav-bar .nv-arrow svg { width: 26px; height: 26px; }
+#nav-bar .nv-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#nav-bar .nv-main b { font: 600 17px/1.2 var(--sans); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#nav-bar .nv-main small, #nav-bar .nv-left small { font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#nav-bar .nv-left { display: flex; flex-direction: column; align-items: flex-end; padding-left: 10px; border-left: 1px solid var(--hair-2); }
+#nav-bar .nv-left b { font: 600 15px/1.2 var(--sans); color: var(--ink); }
+#nav-bar button { height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--hair-2); background: var(--fill-2); color: var(--ink); font: 500 13.5px var(--sans); cursor: pointer; }
+#nav-bar button:hover { background: var(--fill-3); }
+#nav-bar .nv-simb { width: 36px; padding: 0; font-size: 12px; }
+#nav-bar .nv-note { flex-basis: 100%; font-size: 12.5px; color: var(--warm); padding: 0 4px 2px; }
+@media (max-width: 420px) {
+  #nav-bar { gap: 8px; padding: 8px; }
+  #nav-bar .nv-arrow { width: 40px; height: 40px; }
+  #nav-bar .nv-main b { font-size: 15px; white-space: normal; line-height: 1.15; }
+  #nav-bar .nv-left { padding-left: 8px; }
+  #nav-bar button { padding: 0 11px; }
+  #nav-sheet .nv-sum b { font-size: 17px; }
+}
+
+/* ---------------------------------------------------------------- the marker at the next turn, and the edge arrow */
+#nav-mark { position: fixed; left: 0; top: 0; z-index: 4; pointer-events: none; display: flex; flex-direction: column; align-items: center; }
+#nav-mark .nv-pin { width: 30px; height: 30px; margin: -42px 0 0 -15px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--accent); box-shadow: 0 0 0 3px rgba(10, 12, 16, .55), 0 0 18px rgba(var(--accent-rgb), .8); display: grid; place-items: center; }
+#nav-mark .nv-pin span { width: 10px; height: 10px; border-radius: 50%; background: var(--solid-ink); }
+#nav-mark small { margin: 6px 0 0 -15px; padding: 2px 8px; border-radius: 999px; background: var(--glass-2); color: var(--ink); font: 600 12px var(--sans); white-space: nowrap; }
+#nav-mark[hidden], #nav-edge[hidden], #nav-bar[hidden], #nav-sheet[hidden], #nav-bar .nv-note[hidden], #nav-sheet .nv-say[hidden] { display: none; }
+#nav-edge { position: fixed; left: -20px; top: -20px; z-index: 4; pointer-events: none; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--solid-ink); box-shadow: 0 0 0 3px rgba(10, 12, 16, .5), 0 0 16px rgba(var(--accent-rgb), .7); }
+#nav-edge svg { width: 22px; height: 22px; fill: currentColor; }
+
+.card .route-say { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--hair); }
+.card .route-say .tag { margin-left: 6px; }
+.card .actions button.primary { background: var(--solid); color: var(--solid-ink); }
+.card .actions button.primary:hover { background: #fff; }

@@ -76,13 +76,13 @@ export type Building = { pts: { x: number; z: number }[]; base: number; top: num
  * The skyline from the eye: for each 1° of azimuth, the highest elevation angle (radians) of terrain or a building,
  * with the Earth's curvature; -1 where nothing rises above 2° below the horizon (as the tiles' skyline scan does).
  */
-export function skylineFrom(heightAt: (x: number, z: number) => number | null, eyeY: number, buildings: Building[] = [], maxD = 150000, bins = 360) {
+export function skylineFrom(heightAt: (x: number, z: number) => number | null, eyeY: number, buildings: Building[] = [], maxD = 150000, bins = 360, ox = 0, oz = 0) {
   const sky = new Float32Array(bins).fill(-Infinity);
   for (let b = 0; b < bins; b++) {
     const az = ((b + 0.5) / bins) * 2 * Math.PI, dx = Math.sin(az), dz = -Math.cos(az);
     let best = -Infinity;
     for (let d = 20; d < maxD; d += Math.max(10, d * 0.015)) {
-      const h = heightAt(dx * d, dz * d); if (h === null) continue;
+      const h = heightAt(ox + dx * d, oz + dz * d); if (h === null) continue;
       const a = Math.atan2(Math.max(h, 0) - drop(d) - eyeY, d); if (a > best) best = a;
     }
     sky[b] = best;
@@ -91,8 +91,8 @@ export function skylineFrom(heightAt: (x: number, z: number) => number | null, e
   for (const bl of buildings) {
     let prev = -1;
     for (const p of bl.pts) {
-      const d = Math.hypot(p.x, p.z); if (d < 5) continue;
-      const a = Math.atan2(bl.top - eyeY, d), k = binOf(p.x, p.z);
+      const px = p.x - ox, pz = p.z - oz, d = Math.hypot(px, pz); if (d < 5) continue;
+      const a = Math.atan2(bl.top - eyeY, d), k = binOf(px, pz);
       // fill the bins between this corner and the previous one (the wall between them), the short way round
       if (prev >= 0) {
         let span = (k - prev + bins) % bins, dir = 1; if (span > bins / 2) { span = bins - span; dir = -1; }
@@ -402,7 +402,8 @@ export function osmWorld(lat0: number, lon0: number, opts: { buildingsKm?: numbe
     heightAt,
     /** Building footprints and roof heights (above sea level) loaded so far. */
     get buildings() { return buildings; },
-    skyline: (eyeY: number) => skylineFrom(heightAt, eyeY, buildings, near > 0 ? near : undefined),
+    /** The skyline from an eye at height eyeY, standing at (ox, oz) (metres from the origin). */
+    skyline: (eyeY: number, ox = 0, oz = 0) => skylineFrom(heightAt, eyeY, buildings, near > 0 ? near : undefined, 360, ox, oz),
     dispose() {
       disposed = true; ac.abort();
       group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } });

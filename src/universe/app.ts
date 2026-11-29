@@ -7,7 +7,7 @@ import { backdrop, type Backdrop } from './backdrop.js';
 import { weatherClouds } from './weather-clouds.js';
 import { getForecast, classify, trend, hourAt, lowBaseKm, type Forecast } from '../engine/weather';
 import { savedForecastNear } from '../app/offline';
-import { findLandmarks, dirFor, landmarkPriority, fmtDist, angleTo, type Landmark } from './landmarks.js';
+import { findLandmarks, dirFor, landmarkPriority, fmtDist, angleTo, lineOfSight, type Landmark } from './landmarks.js';
 import { position as enginePos } from '../engine/sky';
 import { createSystem, VisibilityState, type World } from '@iwsdk/core';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
@@ -331,9 +331,12 @@ export class ParallaxSystem extends createSystem({}) {
   }
   /** Named peaks, towns and landmarks around you (all of them, seen or not); the seen ones are labelled. */
   landmarks: Landmark[] = [];
-  private lmKey = ''; private lmBusy = false; private photoWas = false;
+  private lmKey = ''; private lmBusy = false; private photoWas = false; private lmEye = { x: 0, z: 0, y: NaN };
   private tickLandmarks() {
-    const tr = this.bd?.terrain; if (!tr || this.lmBusy || tr.key === this.lmKey) return;
+    const tr = this.bd?.terrain;
+    // walking (navigation): the same landmarks, aimed again from where the eye now is once it has moved a few metres
+    if (tr && this.bd?.walking && this.landmarks.length) { this.aimLandmarks(tr); return; }
+    if (!tr || this.lmBusy || tr.key === this.lmKey) return;
     this.lmBusy = true; const key = tr.key, from = this.earthAt;
     findLandmarks(ctx.obs.lat, ctx.obs.lon, tr).then((list) => {
       // you travelled while they were being found: these belong to the place you left
@@ -345,7 +348,25 @@ export class ParallaxSystem extends createSystem({}) {
         const h = this.bd?.buildingHeightAt(l.x, l.z) ?? null;
         if (h && h > 12) { l.height = Math.round(h); l.top = l.ground + h * (h > 60 ? 0.6 : 1); l.alt = angleTo(tr.eyeY, l.top, l.distM); }
       }
-      this.lmKey = key; this.landmarks = list;
+      this.lmKey = key; this.landmarks = list; this.lmEye = { x: 0, z: 0, y: tr.eyeY };
+      this.labelLandmarks(list);
+    }).catch(() => { /* no names this time */ }).finally(() => { this.lmBusy = false; });
+  }
+  /** Distance, bearing, angle and line of sight of every landmark again, from the eye where it stands now. */
+  private aimLandmarks(tr: { heightAt: (x: number, z: number) => number | null; eyeY: number }) {
+    const e = this.bd!.eyePos;
+    if (Math.hypot(e.x - this.lmEye.x, e.z - this.lmEye.z) < 4 && Math.abs(tr.eyeY - this.lmEye.y) < 2) return;
+    this.lmEye = { x: e.x, z: e.z, y: tr.eyeY };
+    const h = (x: number, z: number) => tr.heightAt(x + e.x, z + e.z);
+    for (const l of this.landmarks) {
+      const dx = l.x - e.x, dz = l.z - e.z, d = Math.max(1, Math.hypot(dx, dz));
+      l.distM = d; l.bearing = ((Math.atan2(dx, -dz) / DEG) + 360) % 360; l.alt = angleTo(tr.eyeY, l.top, d);
+      l.visible = lineOfSight(h, tr.eyeY, dx, dz, l.top);
+    }
+    this.labelLandmarks(this.landmarks);
+  }
+  private labelLandmarks(list: Landmark[]) {
+    {
       // label what you can see: every town and peak in view, landmarks only nearby, at most ~120 on the horizon
       // (a tall one, a dome or a tower over the roofs, further off too)
       const far = new Set(list.filter((l) => l.kind === 'landmark' && l.visible && l.distM >= 2500 && l.distM < 6000 && (l.height ?? 0) > 40).sort((a, b) => (b.height ?? 0) - (a.height ?? 0)).slice(0, 12));
@@ -355,7 +376,16 @@ export class ParallaxSystem extends createSystem({}) {
         return { id: l.id, text: l.kind === 'peak' && l.elevation ? `${l.name} ${Math.round(l.elevation)}` : l.name, dir: new THREE.Vector3(d.x, d.y, d.z), prio: landmarkPriority(l), target: { kind: 'landmark' as const, lm: l } };
       }));
       (window as unknown as { __landmarks?: unknown }).__landmarks = { all: list.length, shown: shown.length, sample: shown.slice(0, 12).map((l) => `${l.kind}:${l.name} ${fmtDist(l.distM)} ${Math.round(l.bearing)}° alt ${l.alt.toFixed(1)}°`) };
-    }).catch(() => { /* no names this time */ }).finally(() => { this.lmBusy = false; });
+    }
+  }
+  /** Where a direction in the horizon frame (x east, y up, z south) is on screen, in CSS px; behind = behind you. */
+  screenOfLocal(d: { x: number; y: number; z: number }): { x: number; y: number; behind: boolean } | null {
+    const cam = ctx.world.camera as THREE.PerspectiveCamera; if (!cam) return null;
+    const w = new THREE.Vector3(d.x, d.y, d.z).normalize().transformDirection(this.sky.local.matrixWorld);
+    const camPos = cam.getWorldPosition(new THREE.Vector3()), fwd = cam.getWorldDirection(new THREE.Vector3());
+    const behind = w.dot(fwd) <= 0.02;
+    const p = w.clone().multiplyScalar(500).add(camPos).project(cam);
+    return { x: (p.x * 0.5 + 0.5) * innerWidth, y: (-p.y * 0.5 + 0.5) * innerHeight, behind };
   }
   /** Your real surroundings (Google's 3D tiles, or OpenStreetMap when those can't be had): created for your position (again if you move), drawn each frame. */
   private tickEarth(_t: number) {
