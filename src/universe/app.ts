@@ -160,6 +160,7 @@ export class ParallaxSystem extends createSystem({}) {
     installMotionBlur(ctx.world.renderer, () => this.blurOn && !this.reduceMotion && !this.phone && !ctx.world.session && !this.bd?.photoReal);
     this.annot = new Annotator(data, this.sky);
     this.annot.blocks = (w, m) => { if (!this.land.group.visible || !this.bd?.ready) return false; return this.bd.blocks(this.annotTmp.copy(w).transformDirection(this.annotInv), m); };
+    this.annot.behindPhoto = (w) => { if (!this.land.group.visible || !this.bd?.ready) return false; return this.bd.behindPhoto(this.annotTmp.copy(w).transformDirection(this.annotInv)); };
     this.annot.occludes = (w) => { if (!this.land.group.visible) return false; const d = this.annotTmp.copy(w).transformDirection(this.annotInv); return this.bd?.ready && this.bd.ground !== null ? this.bd.occludes(d) : this.land.occludes(d); };
     this.annot.onPick = (t: AnnotationTarget) => this.pick(t);
     // ambience

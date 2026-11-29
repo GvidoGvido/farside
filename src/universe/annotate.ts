@@ -26,13 +26,15 @@ export class Annotator {
   readonly el: HTMLDivElement;
   private items: Item[] = [];
   private pool = new Map<string, { el: HTMLDivElement; w: number; h: number }>();
-  private v = new THREE.Vector3();
+  private v = new THREE.Vector3(); private v2 = new THREE.Vector3();
   private dso: DsoEntry[] = [];
   enabled = true;
   private frame = 0;
   private blocked: { x0: number; y0: number; x1: number; y1: number }[] = [];
   /** True if a scene direction is hidden behind the land (trees, hills); labels behind it are not shown. */
   occludes?: (worldDir: THREE.Vector3) => boolean;
+  /** Behind something near over Google's 3D view (its own skyline, measured from its frame). */
+  behindPhoto?: (worldDir: THREE.Vector3) => boolean;
   /** True if a place on the ground `distM` away (horizon-frame direction) is hidden behind nearer buildings. */
   blocks?: (worldDir: THREE.Vector3, distM: number) => boolean;
   private seen = new Map<string, { t: number; hid: boolean }>();
@@ -265,6 +267,10 @@ export class Annotator {
       const lm = it.kind === 'landmark';
       if (!belowHorizon && d.y < (lm ? -0.35 : -0.005)) continue; // towns in the valley below you are still there
       if (!belowHorizon && !it.local && d.y < 0.35 && this.occludes?.(d)) continue;
+      // far things (the sky, hills, towns: not a building nearby, whose label sits on Google's building itself) behind
+      // something near in Google's view: a hill's name was set over the nearer roofs
+      const far = !lm || (it.target.kind === 'landmark' && it.target.lm.kind !== 'landmark' && it.target.lm.distM > 400);
+      if (!belowHorizon && far && d.y < 0.35 && this.behindPhoto?.(d)) continue;
       // a name only where the thing can be seen (towns and hills behind Manhattan's towers were labelled on them): a church behind the block across the street went
       // unlabelled on screen but its name floated on that block (checked a few at a time, remembered for a while)
       if (lm && it.target.kind === 'landmark' && this.blocks) {
@@ -284,6 +290,16 @@ export class Annotator {
       // the places on the ground are laid first (they stand in front of the sky), then the sky by importance
       if (x0 < 2 || x1 > W - 2 || y0 < 2 || y1 > H - 2) continue;
       if (hit(x0, y0, x1, y1)) continue;
+      // and not laid over something nearer: a hill's name, centred over its summit beside St Peter's, covered the dome
+      // (the label's lower edge, sampled across, held against Google's own skyline)
+      if (lm && far && this.behindPhoto && d.y < 0.35) {
+        let over = false;
+        for (const sx of [x0 + 3, (x0 + x1) / 2, x1 - 3]) {
+          const w = this.v2.set((sx / W) * 2 - 1, -(y1 / H) * 2 + 1, 0.5).unproject(cam).sub(camPos).normalize();
+          if (this.behindPhoto(w)) { over = true; break; }
+        }
+        if (over) continue;
+      }
       placed.push({ x0, y0, x1, y1 });
       n.el.style.transform = `translate3d(${(x + ox).toFixed(1)}px, ${(y + oy).toFixed(1)}px, 0)`;
       // fade labels out near the horizon, where they'd sit on the ground

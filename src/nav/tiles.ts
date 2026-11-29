@@ -55,11 +55,11 @@ function decode(buf: ArrayBuffer, tx: number, ty: number, z: number): TileData {
   return out;
 }
 
-function tile(tpl: string, x: number, y: number, signal?: AbortSignal): Promise<TileData | null> {
-  const url = tpl.replace("{z}", String(BUILD_Z)).replace("{x}", String(x)).replace("{y}", String(y));
+function tile(tpl: string, x: number, y: number, signal?: AbortSignal, z = BUILD_Z): Promise<TileData | null> {
+  const url = tpl.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y));
   let p = decoded.get(url);
   if (!p) {
-    p = fetch(url, { signal }).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? decode(b, x, y, BUILD_Z) : null)).catch(() => null);
+    p = fetch(url, { signal }).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? decode(b, x, y, z) : null)).catch(() => null);
     p.then((d) => { if (!d) decoded.delete(url); }); // a failed tile is asked for again next time
     decoded.set(url, p);
     if (decoded.size > 60) decoded.delete(decoded.keys().next().value!);
@@ -69,22 +69,22 @@ function tile(tpl: string, x: number, y: number, signal?: AbortSignal): Promise<
 
 export type Area = { ways: Way[]; names: NamedLine[]; tiles: number; loaded: number };
 
-/** The z14 tiles covering a box (local metres around lat0/lon0, padded), at most `maxTiles` of them. */
-export function areaTiles(lat0: number, lon0: number, box: { x0: number; z0: number; x1: number; z1: number }) {
+/** The tiles (z14, or z12 for long walks) covering a box (local metres around lat0/lon0, padded). */
+export function areaTiles(lat0: number, lon0: number, box: { x0: number; z0: number; x1: number; z1: number }, z = BUILD_Z) {
   const a = toLatLon(lat0, lon0, box.x0, box.z1), b = toLatLon(lat0, lon0, box.x1, box.z0);
-  const ta = lonLatToTile(a.lon, a.lat, BUILD_Z), tb = lonLatToTile(b.lon, b.lat, BUILD_Z);
+  const ta = lonLatToTile(a.lon, a.lat, z), tb = lonLatToTile(b.lon, b.lat, z);
   const list: { x: number; y: number }[] = [];
   for (let y = Math.floor(tb.y); y <= Math.floor(ta.y); y++) for (let x = Math.floor(ta.x); x <= Math.floor(tb.x); x++) list.push({ x, y });
   return list;
 }
 
 /** The walkable lines and street names within a box around two points (local metres, origin lat0/lon0). */
-export async function loadArea(lat0: number, lon0: number, pts: Pt[], pad = 500, maxTiles = 30, signal?: AbortSignal): Promise<Area | null> {
+export async function loadArea(lat0: number, lon0: number, pts: Pt[], pad = 500, maxTiles = 30, signal?: AbortSignal, z = BUILD_Z): Promise<Area | null> {
   const tpl = await ofmTemplate(); if (!tpl) return null;
   const box = { x0: Math.min(...pts.map((p) => p.x)) - pad, x1: Math.max(...pts.map((p) => p.x)) + pad, z0: Math.min(...pts.map((p) => p.z)) - pad, z1: Math.max(...pts.map((p) => p.z)) + pad };
-  const list = areaTiles(lat0, lon0, box);
+  const list = areaTiles(lat0, lon0, box, z);
   if (list.length > maxTiles) return { ways: [], names: [], tiles: list.length, loaded: 0 };
-  const got = await Promise.all(list.map((t) => tile(tpl, t.x, t.y, signal)));
+  const got = await Promise.all(list.map((t) => tile(tpl, t.x, t.y, signal, z)));
   const local = (ll: { lat: number; lon: number }) => toLocal(lat0, lon0, ll.lat, ll.lon);
   const ways: Way[] = [], names: NamedLine[] = [];
   for (const d of got) {

@@ -1,7 +1,7 @@
 // Firebase setup shared by the whole app: one app, App Check, and the AI Logic service.
 import { initializeApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
-import { getAI, GoogleAIBackend } from "firebase/ai";
+import { getAI, AgentPlatformBackend } from "firebase/ai";
 import { firebaseConfig, recaptchaSiteKey } from "./firebase-config";
 
 // Local development only: a registered App Check debug token from .env.local (never committed).
@@ -18,4 +18,6 @@ export const appCheck = initializeAppCheck(app, {
   isTokenAutoRefreshEnabled: true,
 });
 
-export const ai = getAI(app, { backend: new GoogleAIBackend() });
+// The cloud half of hybrid inference: Gemini through Vertex AI (the SDK calls it Agent Platform), billed per use to the project's Cloud billing (the Gemini
+// Developer API's prepaid credits ran out); on-device answers (Gemini Nano) are unaffected and cost nothing.
+export const ai = getAI(app, { backend: new AgentPlatformBackend("global") });
