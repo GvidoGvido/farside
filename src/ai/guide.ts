@@ -91,6 +91,24 @@ function partialAnswer(raw: string): string {
 
 export type GuideOptions = { mode?: InferenceMode };
 
+/**
+ * Whether Gemini Nano is on this device: Chrome's own answer, but never waited on for long. With no connection Chrome's
+ * availability() can hang (seen in Chrome 158: no answer at all while offline, though the model runs fine), so after
+ * 1.5 s the last answer it gave on this device stands in for it.
+ */
+export async function nanoAvailability(onLate?: (a: string) => void): Promise<string> {
+  const LM = (globalThis as unknown as { LanguageModel?: { availability(o: unknown): Promise<string> } }).LanguageModel;
+  if (!LM) return "unavailable";
+  let last: string | null = null; try { last = localStorage.getItem("fs-nano"); } catch { /* blocked */ }
+  let settled = false;
+  const asked = LM.availability({ expectedInputs: LANG, expectedOutputs: LANG }).then((a) => { try { localStorage.setItem("fs-nano", a); } catch { /* blocked */ } return a; }, () => "unavailable");
+  // (Chrome's answer arriving after the wait still counts: it is passed on, and remembered for next time)
+  void asked.then((a) => { if (settled) onLate?.(a); });
+  const r = await Promise.race([asked, new Promise<string>((res) => setTimeout(() => res(last ?? "checking"), 1500))]);
+  settled = true;
+  return r;
+}
+
 export function createGuide(ai: AI, opts: GuideOptions = {}) {
   const mode = opts.mode ?? InferenceMode.ONLY_ON_DEVICE;
   const understand: GenerativeModel = getGenerativeModel(ai, {
@@ -157,7 +175,10 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
   /** True when Gemini Nano can answer right now (downloaded, supported browser) and the mode allows it. */
   async function localReady(): Promise<boolean> {
     if (mode === InferenceMode.ONLY_IN_CLOUD || mode === InferenceMode.PREFER_IN_CLOUD || !LM) return false;
-    try { return (await LM.availability({ expectedInputs: LANG, expectedOutputs: LANG })) === "available"; } catch { return false; }
+    // (not known yet: Chrome is slow to say on a first visit; wait for it rather than answer without the model)
+    let a = await nanoAvailability();
+    if (a === "checking") a = await new Promise<string>((r) => { void nanoAvailability(r).then((x) => { if (x !== "checking") r(x); }); setTimeout(() => r("unavailable"), 20000); });
+    return a === "available";
   }
 
   async function run<T>(fn: () => Promise<{ value: T; source: Source }>, fallback: () => T): Promise<{ value: T; step: Step }> {

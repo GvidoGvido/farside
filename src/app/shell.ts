@@ -1,7 +1,7 @@
 // Farside's app shell: Here · Space · Camera, the travel and layers sheets, the AI status, and the ask bar with an
 // answer card that shows the real stages (understood → computed → answered) and moves the universe to the answer.
 import { ai } from "../firebase";
-import { createGuide, type Source } from "../ai/guide";
+import { createGuide, nanoAvailability, type Source } from "../ai/guide";
 import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
 import { dirFor, type Landmark } from "../universe/landmarks";
@@ -265,12 +265,12 @@ export function initShell(opts: ShellOptions) {
   sheet.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.addEventListener("click", () => { if (b.dataset.id === "help" || b.dataset.id === "align") showSheet(false); }));
 
   // ---------------------------------------------------------------- AI status
-  const LANG = [{ type: "text", languages: ["en"] }];
   const LM = (self as unknown as { LanguageModel?: { availability(o: unknown): Promise<string> } }).LanguageModel;
   let warmed = false;
   const showAi = async () => {
     const pill = $("ai");
-    const a = LM ? await LM.availability({ expectedInputs: LANG, expectedOutputs: LANG }).catch(() => "unavailable") : "unavailable";
+    const a = LM ? await nanoAvailability(() => void showAi()) : "unavailable";
+    if (a === "checking") { pill.className = "pill"; pill.innerHTML = `<span class="dot"></span><span>Checking AI…</span>`; return; }
     if (a === "available") {
       if (!warmed) { warmed = true; setTimeout(() => void guide.warm(), 3000); }
       pill.className = "pill device";
