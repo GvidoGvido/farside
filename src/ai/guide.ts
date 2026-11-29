@@ -1,14 +1,13 @@
 // The guide: question → structured action (AI) → facts (sky engine) → answer (AI), each step labelled with where it ran.
 //
-// On-device only:
-//  · Understanding and answering run ONLY_ON_DEVICE with Gemini Nano in Chrome: private, free and offline.
-//    There is no cloud fallback, so nothing here ever costs money. Where Nano can't run, rules + the engine answer.
+// Hybrid inference through Firebase AI Logic:
+//  · PREFER_ON_DEVICE: Gemini Nano in Chrome answers when it is on this device (private, free, works with no signal at a
+//    dark-sky site); otherwise the same prompt runs in the cloud (Gemini through Firebase AI Logic, App Check protected).
 //  · On-device inference is single-turn and has no function calling, so the "tool use" happens here in code:
 //    the model picks the action as structured JSON, the engine computes, the model words the result.
-//  · Without a local model every cloud round trip costs seconds, so that path is a single pass: fast rules read the
-//    question (the sky can point at the target immediately), and one cloud call answers from the facts plus a compact
-//    snapshot of the whole sky, so it can still handle questions the rules misread.
-//  · If no model can run at all (offline and no local model), rules + the engine still answer common questions.
+//  · In the cloud every round trip costs time, so that path is a single pass: fast rules read the question (the sky can
+//    point at the target at once) and one cloud call answers from the facts plus a compact snapshot of the whole sky.
+//  · With neither (offline and no local model), rules + the engine still answer the common questions.
 import { getGenerativeModel, InferenceMode, Schema, ThinkingLevel, type AI, type GenerativeModel } from "firebase/ai";
 import { actionJsonSchema, actionSchema, guessAction, parseAction, type Action } from "./action";
 import { factsFor, skySnapshot, type Facts } from "../engine/facts";
@@ -98,10 +97,11 @@ export const mapReplySchema = Schema.object({
     answer: Schema.string({ description: "The answer, in the language of the question." }),
     places: Schema.array({ items: Schema.string(), description: "Only the places the answer names, exactly as in places_around, the recommended one first." }),
     kind: Schema.string({ description: "The kind of place the question asks for, copied exactly from a kind in places_around (viewpoint, church, mountain peak…), or empty if it asks for no particular kind." }),
+    language: Schema.string({ description: "The language the question is written in, named in English: English, German, French, Spanish or Japanese." }),
   },
 });
 const mapReplyJson: object = JSON.parse(JSON.stringify(mapReplySchema), (k, v) => (k === "nullable" ? undefined : v));
-export type MapReply = { answer: string; places: string[]; go: boolean; kind: string };
+export type MapReply = { answer: string; places: string[]; go: boolean; kind: string; language: string };
 /** The answer so far, out of a JSON reply still being written. */
 function partialAnswer(raw: string): string {
   const m = raw.match(/"answer"\s*:\s*"((?:[^"\\]|\\.)*)/); if (!m) return "";
@@ -129,7 +129,7 @@ export async function nanoAvailability(onLate?: (a: string) => void): Promise<st
 }
 
 export function createGuide(ai: AI, opts: GuideOptions = {}) {
-  const mode = opts.mode ?? InferenceMode.ONLY_ON_DEVICE;
+  const mode = opts.mode ?? InferenceMode.PREFER_ON_DEVICE;
   const understand: GenerativeModel = getGenerativeModel(ai, {
     mode,
     onDeviceParams: {
@@ -265,7 +265,7 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
         let raw = "", source: Source = "in_cloud";
         for await (const chunk of r.stream) { source = chunk.inferenceSource as Source; raw += chunk.text(); const a = partialAnswer(raw); if (a.length > 12) onText?.(plainStart(a), source); }
         const j = JSON.parse(raw) as Partial<MapReply>;
-        const reply: MapReply = { answer: plainStart(String(j.answer ?? "")), places: Array.isArray(j.places) ? j.places.map(String) : [], go: (j as { wants_to_go?: unknown }).wants_to_go === true, kind: String((j as { kind?: unknown }).kind ?? "").trim() };
+        const reply: MapReply = { answer: plainStart(String(j.answer ?? "")), places: Array.isArray(j.places) ? j.places.map(String) : [], go: (j as { wants_to_go?: unknown }).wants_to_go === true, kind: String((j as { kind?: unknown }).kind ?? "").trim(), language: String((j as { language?: unknown }).language ?? "").trim() };
         if (!reply.answer) throw new Error("empty answer");
         onText?.(reply.answer, source);
         return { reply, step: { source, ms: Math.round(performance.now() - t) } };
@@ -286,12 +286,12 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
       } catch { return answer; }
     },
 
-    async explainRoute(question: string, facts: Record<string, unknown>, onText?: (soFar: string, source: Source) => void, signal?: AbortSignal, said?: string): Promise<{ text: string | null; step: Step }> {
+    async explainRoute(question: string, facts: Record<string, unknown>, onText?: (soFar: string, source: Source) => void, signal?: AbortSignal, said?: string, language?: string): Promise<{ text: string | null; step: Step }> {
       const t = performance.now();
       if (mode === InferenceMode.ONLY_ON_DEVICE && !(await localReady())) return { text: null, step: { source: "rules", ms: 0 } };
       try {
         // (the language asked for last, where a small model heeds it: the facts' English names pulled answers into English)
-        const prompt = `Route facts (JSON): ${JSON.stringify(facts)}\n${said ? `The guide's earlier answer: ${said}\n` : ""}Question: ${question}\nDescribe the walk in the language of the question.`;
+        const prompt = `Route facts (JSON): ${JSON.stringify(facts)}\n${said ? `The guide's earlier answer: ${said}\n` : ""}Question: ${question}\nDescribe the walk in ${language && !/^english$/i.test(language) ? `${language} (the language of the question; not English)` : "the language of the question"}.`;
         const r = await router.generateContentStream(prompt, { signal });
         let text = "", source: Source = "in_cloud";
         for await (const chunk of r.stream) { source = chunk.inferenceSource as Source; text += chunk.text(); if (text.length > 12) onText?.(plainStart(text), source); }
@@ -460,7 +460,7 @@ export function templateAnswer(action: Action, f: Facts, question = ""): string 
   if (typeof o.object === "string") {
     const bits = [o.now ? `${o.object} is ${o.now} right now` : o.object, o.distance ? `${o.distance} away` : "", typeof o.magnitude === "number" ? `magnitude ${o.magnitude}` : ""].filter(Boolean);
     const rs = o.rises || o.sets ? ` It rises at ${o.rises ?? "—"} and sets at ${o.sets ?? "—"}.` : "";
-    return bits.join(", ") + "." + rs + " (Straight from the sky data: on-device AI isn't available in this browser.)";
+    return bits.join(", ") + "." + rs + " (Straight from the sky data: no AI is reachable right now.)";
   }
-  return "I can't answer that one without on-device AI (Gemini Nano in Chrome). Try asking where a planet is, or what's visible now.";
+  return "I can't answer that one without the AI (no connection, and no on-device model in this browser). Try asking where a planet is, or what's visible now.";
 }

@@ -2,3 +2,7 @@
 node_modules/
 dist/
 .env*
+
+# local dev server state and its self-signed HTTPS certificate (never published)
+.iwsdk/https/
+.iwsdk/runtime/

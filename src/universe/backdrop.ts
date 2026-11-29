@@ -700,6 +700,32 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       c.visible = Math.hypot(s.center.x, s.center.z) + s.radius > NEAR_M + 60;
     }
   }
+  // the route's band on the free world's terrain (see setRoute)
+  let routeWant: { local: { x: number; z: number }[] } | null = null, routeMesh: THREE.Mesh | null = null;
+  function buildRouteMesh() {
+    if (routeMesh) { scene.remove(routeMesh); routeMesh.geometry.dispose(); (routeMesh.material as THREE.Material).dispose(); routeMesh = null; }
+    const pts = routeWant?.local; if (!pts || pts.length < 2 || !osm?.terrainDone) return;
+    // a point every 3 m, so the band follows the ground between the route's corners
+    const dense: { x: number; z: number }[] = [];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 3));
+      for (let k = 0; k < n; k++) dense.push({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n });
+    }
+    dense.push(pts[pts.length - 1]);
+    const half = 1.6, pos = new Float32Array(dense.length * 6), idx: number[] = [];
+    for (let i = 0; i < dense.length; i++) {
+      const p = dense[i], q = dense[Math.min(dense.length - 1, i + 1)], o = dense[Math.max(0, i - 1)];
+      let dx = q.x - o.x, dz = q.z - o.z; const L = Math.hypot(dx, dz) || 1; dx /= L; dz /= L;
+      // (the free world's ground is bent down with the Earth's curvature: the band too)
+      const y = Math.max(osm.heightAt(p.x, p.z) ?? 0, 0) - drop(Math.hypot(p.x, p.z)) + 0.7;
+      pos.set([p.x - dz * half, y, p.z + dx * half, p.x + dz * half, y, p.z - dx * half], i * 6);
+      if (i) { const a = (i - 1) * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx);
+    const m = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(0.22, 0.45, 0.98, THREE.SRGBColorSpace), transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    routeMesh = new THREE.Mesh(g, m); routeMesh.name = 'walk-route'; routeMesh.frustumCulled = false; routeMesh.renderOrder = 5;
+    scene.add(routeMesh);
+  }
   function dropOsm() { dropTrees(); if (osm) { scene.remove(osm.group); osm.dispose(); osm = null; } oSky.fill(-1); skyEye = NaN; skyVer = -1; dropFill(); }
   // Where Google has no 3D model (most small towns: satellite imagery draped on the terrain, buildings melted flat), the
   // OpenStreetMap buildings stand on Google's ground instead. Decided building by building: a free building is drawn
@@ -1136,6 +1162,18 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     },
     /** Stops following a walk; the eye stays where it is (reset: back to the spot the place opened at). */
     walkOff(reset = false) { walk = null; if (reset) { eyeXZ.set(pickedXZ.x, pickedXZ.y); } },
+    /**
+     * A walking route laid on the ground. Over Google's 3D view Google draws it (clamped to its own surface, hidden behind
+     * its buildings and hills); in the free world it is a band on the terrain in this scene, depth-tested the same way.
+     * (Drawn over the view from estimated heights, it slid about on the surface as you moved.) null clears it.
+     */
+    setRoute(r: { ll: { lat: number; lon: number }[]; local: { x: number; z: number }[]; next?: { lat: number; lon: number; label: string } | null; dest: { lat: number; lon: number; label: string } } | null) {
+      routeWant = r;
+      g3d?.setRoute(r ? { path: r.ll.map((p) => ({ lat: p.lat, lng: p.lon })), next: r.next ? { lat: r.next.lat, lng: r.next.lon, label: r.next.label } : null, dest: { lat: r.dest.lat, lng: r.dest.lon, label: r.dest.label } } : null);
+      buildRouteMesh();
+    },
+    /** True when the route is drawn by Google's viewer (its own pins too). */
+    get routeByGoogle() { return photo(); },
     /** Google's 3D Maps is the ground (behind the canvas): the canvas must stay clear where it shows. */
     get photoReal() { return photo(); },
     get osmBuildings() { return osm?.buildings.length ?? 0; },
@@ -1283,6 +1321,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
         cu.get('uVisM')!.value = THREE.MathUtils.clamp((wx?.visibilityM ?? 30000) * 0.35, 2500, 14000);
         // (only while the ground is shown: in 3D space it is gone, and the space around you no longer drew over a map)
         if (g3d) g3d.setShown(ph && k > 0.01);
+        if (routeMesh) routeMesh.visible = !ph && !!osm && osm.group.visible;
         if (g3d && ph) {
           const cosL = Math.cos((at.lat * Math.PI) / 180), f = fwdV.set(0, 0, -1).applyQuaternion(camera.quaternion);
           let heading = (Math.atan2(f.x, -f.z) * 180) / Math.PI, tilt = 90 + (Math.asin(THREE.MathUtils.clamp(f.y, -1, 1)) * 180) / Math.PI;

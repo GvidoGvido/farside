@@ -2,7 +2,7 @@
 // answer card that shows the real stages (understood → computed → answered) and moves the universe to the answer.
 import { ai } from "../firebase";
 import { createGuide, nanoAvailability, type Source } from "../ai/guide";
-import { pick, problems, standing, superlativeIn, unsupportedNumbers, type Place } from "../ai/verify";
+import { looksEnglish, pick, problems, standing, superlativeIn, unsupportedNumbers, type Place } from "../ai/verify";
 import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
 import { dirFor, type Landmark } from "../universe/landmarks";
@@ -299,16 +299,18 @@ export function initShell(opts: ShellOptions) {
       pill.className = "pill device";
       pill.innerHTML = `<span class="dot"></span><span class="ai-t">On-device AI · works offline</span>`;
     } else if (a === "downloadable" || a === "downloading") {
-      pill.className = "pill";
-      pill.innerHTML = `<span class="dot"></span><span class="ai-t">Map &amp; sky data · <button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button></span>`;
+      // (hybrid: meanwhile the cloud answers, while there's a connection)
+      pill.className = navigator.onLine ? "pill cloud" : "pill";
+      pill.innerHTML = `<span class="dot"></span><span class="ai-t">${navigator.onLine ? "Cloud AI" : "Map &amp; sky data"} · <button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button></span>`;
       $("dl").onclick = () => {
         $("dl").textContent = "getting on-device AI…";
         guide.prepare((f) => { const b = document.getElementById("dl"); if (b) b.textContent = `on-device AI ${Math.round(f * 100)}%`; }).then(showAi, showAi);
       };
     } else {
-      pill.className = "pill cloud";
-      // (no phone browser has Gemini Nano yet: there it is honestly a desktop Chrome feature)
-      pill.innerHTML = `<span class="dot"></span><span class="ai-t">Map &amp; sky data · ${opts.phone ? "on-device AI on desktop Chrome" : "on-device AI needs Chrome"}</span>`;
+      // hybrid: no Gemini Nano in this browser (no phone browser has it yet), so Gemini in the cloud answers while
+      // there's a connection; with none, the sky and map data still do
+      pill.className = navigator.onLine ? "pill cloud" : "pill";
+      pill.innerHTML = `<span class="dot"></span><span class="ai-t">${navigator.onLine ? "Cloud AI · Gemini" : `Map &amp; sky data · offline AI ${opts.phone ? "on desktop Chrome" : "needs Chrome"}`}</span>`;
     }
   };
   showAi();
@@ -678,7 +680,7 @@ async function askMap(question: string, goWords = false) {
   }
   c.sources.hidden = false; c.sources.textContent = "Based on: OpenStreetMap places around you" + (r.reply ? "" : " (no AI: nearest match)");
   // "take me to…" (in any language: the model says so): a walk to the one it chose, worked out and explained
-  if (dest) { const l = L.find((x) => x.name === dest); if (l) await walkTo(l, question, c, r.reply?.answer); else map.mark(named); }
+  if (dest) { const l = L.find((x) => x.name === dest); if (l) await walkTo(l, question, c, r.reply?.answer, r.reply?.language); else map.mark(named); }
   busy = false; $<HTMLButtonElement>("go").disabled = false;
 }
 
@@ -687,7 +689,7 @@ async function askMap(question: string, goWords = false) {
  * on-device from the route's own facts ("About 12 minutes, 80 m up, past the Franciscan monastery…"), in the language
  * of the question. Beyond the saved area or with no way on foot: said so, and the jump (Farside's travel) offered.
  */
-async function walkTo(to: { lat: number; lon: number; name: string }, question: string, c?: ReturnType<typeof card>, said?: string) {
+async function walkTo(to: { lat: number; lon: number; name: string }, question: string, c?: ReturnType<typeof card>, said?: string, language?: string) {
   if (!nav || !map) return;
   const own = !c;
   if (!c) { c = card(question); c.set("understand", "done", `Walk to ${to.name}`, { text: "Map", cls: "engine" }); c.answer.hidden = true; $("reply").replaceChildren(c.el); document.body.classList.add("asking"); }
@@ -716,7 +718,7 @@ async function walkTo(to: { lat: number; lon: number; name: string }, question: 
   const text = document.createElement("span"); box.append(text);
   const t1 = performance.now();
   const onWords = (soFar: string) => { text.textContent = soFar; };
-  let r = await guide.explainRoute(question, plan.facts, onWords, undefined, said);
+  let r = await guide.explainRoute(question, plan.facts, onWords, undefined, said, language);
   // held to the route: every number in it must be one the route facts (or the guide's earlier, checked answer) give;
   // otherwise once more with the correction, then the route's own description, said in the question's language
   let words = r.text, checked = "";
@@ -725,13 +727,22 @@ async function walkTo(to: { lat: number; lon: number; name: string }, question: 
     const bad = unsupportedNumbers(words, known);
     if (bad.length) {
       text.textContent = "Checking it against the route…";
-      const r2 = await guide.explainRoute(`${question}\n(Use only numbers written in the route facts; these are not in them: ${bad.join(", ")})`, plan.facts, onWords, undefined, said);
+      const r2 = await guide.explainRoute(`${question}\n(Use only numbers written in the route facts; these are not in them: ${bad.join(", ")})`, plan.facts, onWords, undefined, said, language);
       if (r2.text && !unsupportedNumbers(r2.text, known).length) { r = r2; words = r2.text; checked = " · corrected"; }
       else { words = await guide.say(question, routeTemplate(plan.facts)); checked = " · from the route"; }
       (window as unknown as { __routeCheck?: unknown }).__routeCheck = { bad, first: r.text, final: words };
     }
   }
-  words ??= routeTemplate(plan.facts);
+  // and in the question's language: a German question answered in English goes back once, then is translated
+  const foreign = !!language && !/^english$/i.test(language);
+  if (words && foreign && looksEnglish(words)) {
+    text.textContent = "Checking it against the route…";
+    const r3 = await guide.explainRoute(question, plan.facts, onWords, undefined, said, language);
+    if (r3.text && !looksEnglish(r3.text) && !unsupportedNumbers(r3.text, { facts: plan.facts, said }).length) { r = r3; words = r3.text; checked = " · corrected"; }
+    else { words = await guide.say(question, words); checked = " · translated"; }
+    (window as unknown as { __langCheck?: unknown }).__langCheck = { language, final: words };
+  }
+  if (!words) words = foreign ? await guide.say(question, routeTemplate(plan.facts)) : routeTemplate(plan.facts);
   text.textContent = words;
   tag.textContent = `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t1)}${checked}`; tag.classList.add(r.step.source); box.append(" ", tag);
   if (own) c.set("answer", "done", "The walk", { text: `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t1)}`, cls: r.step.source });
