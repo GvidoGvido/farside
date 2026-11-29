@@ -61,3 +61,12 @@ describe("pick / standing", () => {
     expect(standing(places[1], places)).toBe("far");
   });
 });
+
+describe("looksEnglish", () => {
+  it("tells an English route description from a German or French one", async () => {
+    const { looksEnglish } = await import("../src/ai/verify");
+    expect(looksEnglish("About 38 min, 15 m up, 310 m down, then a footpath for 2.2 km, followed by Gornji kono for 290 m, making a sharp right after 670 m, then a left after 2.1 km.")).toBe(true);
+    expect(looksEnglish("Die Route dauert 38 Minuten, 15 m bergauf und 310 m bergab, über einen Fußweg von 2,2 km, dann scharf rechts nach 670 m.")).toBe(false);
+    expect(looksEnglish("Environ 5 min, 15 m de montée, puis une descente de 5 m vers Kirche St. Mauritius.")).toBe(false);
+  });
+});

@@ -78,3 +78,11 @@ export function standing(p: Place, places: Place[]): "near" | "far" | "high" | n
 export function superlativeIn(answer: string): "far" | "near" | "high" | null {
   return FAR.test(answer) ? "far" : HIGH.test(answer) ? "high" : NEAR.test(answer) ? "near" : null;
 }
+
+/** True when a text reads as English (for a question in another language, the answer shouldn't). */
+export function looksEnglish(text: string): boolean {
+  const words = text.toLowerCase().match(/\p{L}+/gu) ?? [];
+  if (words.length < 6) return false;
+  const en = words.filter((w) => /^(the|and|then|after|for|to|of|with|is|are|you|it|on|at|a|an|up|down|about|along|right|left|turn|walk|past)$/.test(w)).length;
+  return en / words.length > 0.18;
+}
