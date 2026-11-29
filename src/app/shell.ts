@@ -352,6 +352,9 @@ export function initShell(opts: ShellOptions) {
         const v = universe(); if (!v) return null;
         const o = tt.kind === "candidate" ? v.objectOnScreen() : null;
         if (o) return o;
+        // a planet or star below your horizon, seen from the ground: no facts branching from it (they pointed down into
+        // the ground, at nothing, among the town names); the card says where it is and when it rises
+        if (!v.inSpace && tt.kind !== "landmark") { const aa = v.annot.altAz(tt); if (aa && aa.alt < 0) return null; }
         const p = v.annot.screenOf(tt);
         return p ? { x: p.x, y: p.y, r: tt.kind === "constellation" ? 34 : 10, ring: 1 } : null;
       },

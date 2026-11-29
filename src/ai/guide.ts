@@ -111,21 +111,16 @@ function partialAnswer(raw: string): string {
 export type GuideOptions = { mode?: InferenceMode };
 
 /**
- * Whether Gemini Nano is on this device: Chrome's own answer, but never waited on for long. With no connection Chrome's
- * availability() can hang (seen in Chrome 158: no answer at all while offline, though the model runs fine), so after
- * 1.5 s the last answer it gave on this device stands in for it.
+ * Whether Gemini Nano is on this device: Chrome's own answer, never waited on for long. Chrome's availability() can
+ * go silent (offline, or a fresh profile), so it is capped in src/firebase.ts: within 2.5 s the last answer it gave on
+ * this device, or "unavailable", stands in for it.
  */
-export async function nanoAvailability(onLate?: (a: string) => void): Promise<string> {
+export async function nanoAvailability(_onLate?: (a: string) => void): Promise<string> {
   const LM = (globalThis as unknown as { LanguageModel?: { availability(o: unknown): Promise<string> } }).LanguageModel;
   if (!LM) return "unavailable";
-  let last: string | null = null; try { last = localStorage.getItem("fs-nano"); } catch { /* blocked */ }
-  let settled = false;
-  const asked = LM.availability({ expectedInputs: LANG, expectedOutputs: LANG }).then((a) => { try { localStorage.setItem("fs-nano", a); } catch { /* blocked */ } return a; }, () => "unavailable");
-  // (Chrome's answer arriving after the wait still counts: it is passed on, and remembered for next time)
-  void asked.then((a) => { if (settled) onLate?.(a); });
-  const r = await Promise.race([asked, new Promise<string>((res) => setTimeout(() => res(last ?? "checking"), 1500))]);
-  settled = true;
-  return r;
+  // (Chrome's own check is capped app-wide in src/firebase.ts: its answer, or within 2.5 s the last one it gave on this
+  // device, or "unavailable"; so this always answers, and the cloud is never kept waiting)
+  try { return await LM.availability({ expectedInputs: LANG, expectedOutputs: LANG }); } catch { return "unavailable"; }
 }
 
 export function createGuide(ai: AI, opts: GuideOptions = {}) {

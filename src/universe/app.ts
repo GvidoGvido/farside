@@ -225,7 +225,16 @@ export class ParallaxSystem extends createSystem({}) {
   lookAtName(name: string) {
     const c = this.sky.cands.find((x) => x.name === name); if (!c) return false;
     const dir = c.dir.clone().transformDirection(this.skyM);
-    const cam = ctx.world.camera; cam.rotation.set(Math.asin(dir.y), Math.atan2(-dir.x, -dir.z), 0, 'YXZ'); this.setView?.(cam.rotation.y, cam.rotation.x); return true;
+    const cam = ctx.world.camera; cam.rotation.set(this.skyPitch(Math.asin(dir.y)), Math.atan2(-dir.x, -dir.z), 0, 'YXZ'); this.setView?.(cam.rotation.y, cam.rotation.x); return true;
+  }
+  /**
+   * The view's pitch for something in the sky. Standing on the ground, a planet below the horizon (Mars before it rises)
+   * is looked for just above the horizon in its direction: turned to where it really is, the view went down into the
+   * ground, where over Google's 3D nothing of Farside's is drawn, and its facts hung over the terrain with no planet.
+   */
+  private skyPitch(alt: number) {
+    const onGround = this.groundOn && this.unfold < 0.3 && !ctx.world.session;
+    return onGround && alt < 0.02 ? 0.22 : alt;
   }
 
   // ---------------------------------------------------------------- Farside app API (used by src/app/shell.ts)
@@ -246,7 +255,7 @@ export class ParallaxSystem extends createSystem({}) {
   turnTo(name: string, dur = 1.4) {
     const dir = this.dirOf(name); if (!dir || !this.getView || this.phone) return false;
     const from = this.getView();
-    const pitch = THREE.MathUtils.clamp(Math.asin(dir.y) - 0.12, -1.3, 1.45);
+    const pitch = THREE.MathUtils.clamp(this.skyPitch(Math.asin(dir.y)) - 0.12, -1.3, 1.45);
     let yaw = Math.atan2(-dir.x, -dir.z);
     yaw = from.yaw + ((((yaw - from.yaw) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
     this.turn = { from, to: { yaw, pitch }, t0: this.t, dur };
@@ -1486,7 +1495,10 @@ export class ParallaxSystem extends createSystem({}) {
     // Farside shows the object's facts in its app card; in the app the 3D model stays, the floating text panel does not
     if (!ctx.world.session) pnl.mesh.visible = false;
     // planets and the Moon: the real one swells up in the sky, into the same place a model would sit
-    const big = c.kind === 'planet' || c.kind === 'moon';
+    // (not one below your horizon, seen from the ground: there the real one would swell up inside the ground, out of
+    // sight, and its facts point down into the terrain; its model opens beside the card instead, in the sky)
+    const belowHere = this.groundOn && this.unfold < 0.3 && !ctx.world.session && this.worldDir(c).y < 0;
+    const big = (c.kind === 'planet' || c.kind === 'moon') && !belowHere;
     if (big) {
       if (this.giant) { ctx.world.scene.remove(this.giant.g.group); this.giant.g.dispose(); }
       const g = giantWorld(c.name, tex); ctx.world.scene.add(g.group);
