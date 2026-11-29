@@ -73,6 +73,12 @@ const MAP_SYSTEM =
   "If nothing on the list fits, say so. Plain words, no markdown, no lists. places: only the places your answer names, exactly as listed, the one you recommend first. " +
   "wants_to_go: true when they ask to be taken, brought, to go or to travel somewhere, in any language (take me, bring mich, emmène-moi, llévame, 連れて行って); otherwise false.";
 
+/** For an answer the guide had to write from the facts itself: said in the language of the question, nothing added. */
+const SAY_SYSTEM =
+  "You put a short answer into the language of a question. Output only the answer, written in the language the question " +
+  "is in, saying exactly what the given answer says: keep every name and every number exactly as written, add nothing, " +
+  "leave nothing out. " + PLAIN_START;
+
 const ROUTE_SYSTEM =
   "You are Farside, a calm walking guide. A walking route has been worked out and is given as facts (JSON): where to, " +
   "distance, walking_time, climb_up, climb_down, steepest grade, the turns at junctions in order, the main_stretches (the " +
@@ -91,10 +97,11 @@ export const mapReplySchema = Schema.object({
     wants_to_go: Schema.boolean({ description: "True if they ask to be taken or to go somewhere, in any language." }),
     answer: Schema.string({ description: "The answer, in the language of the question." }),
     places: Schema.array({ items: Schema.string(), description: "Only the places the answer names, exactly as in places_around, the recommended one first." }),
+    kind: Schema.string({ description: "The kind of place the question asks for, copied exactly from a kind in places_around (viewpoint, church, mountain peak…), or empty if it asks for no particular kind." }),
   },
 });
 const mapReplyJson: object = JSON.parse(JSON.stringify(mapReplySchema), (k, v) => (k === "nullable" ? undefined : v));
-export type MapReply = { answer: string; places: string[]; go: boolean };
+export type MapReply = { answer: string; places: string[]; go: boolean; kind: string };
 /** The answer so far, out of a JSON reply still being written. */
 function partialAnswer(raw: string): string {
   const m = raw.match(/"answer"\s*:\s*"((?:[^"\\]|\\.)*)/); if (!m) return "";
@@ -183,6 +190,11 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     },
   });
 
+  const sayer: GenerativeModel = getGenerativeModel(ai, {
+    mode,
+    onDeviceParams: { createOptions: { expectedInputs: LANG, expectedOutputs: LANG, initialPrompts: [{ role: "system", content: SAY_SYSTEM }] } as never },
+    inCloudParams: { model: "gemini-3.5-flash-lite", systemInstruction: SAY_SYSTEM, generationConfig: { temperature: 0, maxOutputTokens: 200, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } },
+  });
   const router: GenerativeModel = getGenerativeModel(ai, {
     mode,
     onDeviceParams: {
@@ -253,7 +265,7 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
         let raw = "", source: Source = "in_cloud";
         for await (const chunk of r.stream) { source = chunk.inferenceSource as Source; raw += chunk.text(); const a = partialAnswer(raw); if (a.length > 12) onText?.(plainStart(a), source); }
         const j = JSON.parse(raw) as Partial<MapReply>;
-        const reply: MapReply = { answer: plainStart(String(j.answer ?? "")), places: Array.isArray(j.places) ? j.places.map(String) : [], go: (j as { wants_to_go?: unknown }).wants_to_go === true };
+        const reply: MapReply = { answer: plainStart(String(j.answer ?? "")), places: Array.isArray(j.places) ? j.places.map(String) : [], go: (j as { wants_to_go?: unknown }).wants_to_go === true, kind: String((j as { kind?: unknown }).kind ?? "").trim() };
         if (!reply.answer) throw new Error("empty answer");
         onText?.(reply.answer, source);
         return { reply, step: { source, ms: Math.round(performance.now() - t) } };
@@ -264,6 +276,16 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
 
     /** Words a worked-out walking route ("About 12 min, 80 m up, past the Franciscan monastery, left at the walls"), in
      *  the language of the question, numbers only from the facts. Null when no model can run (the caller has a template). */
+    /** An answer worked out by code (English), said in the language of the question; the English as it is if no model runs. */
+    async say(question: string, answer: string, signal?: AbortSignal): Promise<string> {
+      if (!(await localReady()) && mode === InferenceMode.ONLY_ON_DEVICE) return answer;
+      try {
+        const r = await sayer.generateContent(`Question: ${question}\nAnswer: ${answer}`, { signal });
+        const t = plainStart(r.response.text());
+        return t || answer;
+      } catch { return answer; }
+    },
+
     async explainRoute(question: string, facts: Record<string, unknown>, onText?: (soFar: string, source: Source) => void, signal?: AbortSignal, said?: string): Promise<{ text: string | null; step: Step }> {
       const t = performance.now();
       if (mode === InferenceMode.ONLY_ON_DEVICE && !(await localReady())) return { text: null, step: { source: "rules", ms: 0 } };
