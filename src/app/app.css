@@ -526,3 +526,8 @@ body.mapping #map-btn { background: var(--solid); color: var(--solid-ink); borde
   body.mapping:has(#reply > *) #map .m-side, body.mapping:has(#reply > *) #map .m-scale,
   body.mapping:has(#travel:not([hidden])) #map .m-side, body.mapping:has(#travel:not([hidden])) #map .m-scale { display: none; }
 }
+/* the narrowest phones (iPhone SE): an answer's steps keep their words readable, the timing tags give way */
+@media (max-width: 380px) {
+  .step { gap: 8px; }
+  .step .tag { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; font-size: 11px; padding: 2px 8px; }
+}
