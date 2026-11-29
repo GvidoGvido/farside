@@ -17,6 +17,9 @@ type Bd = {
   walkOff(reset?: boolean): void;
   terrain: { heightAt(x: number, z: number): number | null; eyeY: number } | null;
   ready: boolean;
+  /** The route laid on the ground by the 3D view itself (Google's own line and pins, or a band on the free terrain). */
+  setRoute?(r: { ll: LL[]; local: { x: number; z: number }[]; next?: (LL & { label: string }) | null; dest: LL & { label: string } } | null): void;
+  routeByGoogle?: boolean;
 };
 /** What navigation needs of the universe (src/universe/app.ts). */
 type Px = {
@@ -129,8 +132,17 @@ export function createNav(ctx: NavCtx) {
   }
 
   // ---------------------------------------------------------------- showing a plan
+  /** The route to the 3D view, with the next turn's pin (while walking). */
+  let pushedTurn = -2;
+  function pushRoute(next: Turn | null) {
+    if (!plan) { bd()?.setRoute?.(null); pushedTurn = -2; return; }
+    const o = plan.origin, ll = (x: number, z: number) => toLatLon(o.lat, o.lon, x, z);
+    pushedTurn = next ? next.i : -1;
+    bd()?.setRoute?.({ ll: plan.ll, local: plan.route.pts, dest: { ...plan.dest, label: plan.dest.name },
+      next: next && active ? { ...ll(next.x, next.z), label: turnPhrase(next) } : null });
+  }
   function show(p: Plan, text?: string) {
-    plan = p; along = 0; offN = 0;
+    plan = p; along = 0; offN = 0; pushRoute(null);
     if (text !== undefined) say = text;
     renderSheet();
     refit();
@@ -144,7 +156,7 @@ export function createNav(ctx: NavCtx) {
     ctx.map()?.fit(plan.ll, { top: (sb ? sb.bottom : 60) + 12, bottom: lower - 12 });
   }
   function clear() {
-    stop(); plan = null; sheet.hidden = true; say = ""; document.body.classList.remove("routing");
+    stop(); plan = null; sheet.hidden = true; say = ""; document.body.classList.remove("routing"); pushRoute(null);
   }
   const climbText = (r: Route) => `↑ ${Math.round(r.up / 5) * 5} m  ↓ ${Math.round(r.down / 5) * 5} m`;
   function nextTurn(): { t: Turn | null; d: number } {
@@ -196,7 +208,7 @@ export function createNav(ctx: NavCtx) {
   function stop() {
     stopSim();
     if (watch !== null) { navigator.geolocation.clearWatch(watch); watch = null; }
-    active = false; document.body.classList.remove("navigating");
+    active = false; document.body.classList.remove("navigating"); pushRoute(null);
     bar.hidden = true; mark.hidden = true; edge.hidden = true; pos = null;
     // (the eye stays where the walk took it: the backdrop keeps following it until you travel somewhere else)
   }
@@ -313,47 +325,13 @@ export function createNav(ctx: NavCtx) {
    * isn't hidden behind buildings or hills: faint where far, so it reads as the way to go, not a wall.)
    */
   function drawLine(r: Route, e: { x: number; z: number }, P: NonNullable<ReturnType<typeof px>>) {
-    const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
-    if (line.width !== Math.round(W * dpr) || line.height !== Math.round(H * dpr)) { line.width = Math.round(W * dpr); line.height = Math.round(H * dpr); }
-    lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, line.width, line.height); lg.setTransform(dpr, 0, 0, dpr, 0, 0);
-    lineDrawn = true;
-    const tr = bd()?.terrain, end = r.cum[r.cum.length - 1];
-    // the route ahead, a point every 6 m near you and every 15 m further on (as far as 2 km)
-    const pts: { x: number; y: number; dist: number; behind: boolean; a: number }[] = [];
-    for (let a = along; a <= Math.min(end, along + 2000); a += a - along < 300 ? 6 : 15) {
-      const p = pointAlong(r.pts, r.cum, a);
-      const i = Math.max(0, r.cum.findIndex((c) => c >= a));
-      const h = r.h[i] ?? tr?.heightAt(p.x, p.z) ?? null;
-      const s = toScreen(P, e, p.x, p.z, h, 1.5); if (!s) continue;
-      pts.push({ x: s.x, y: s.y, dist: s.dist, behind: s.behind, a });
-    }
-    { const p = r.pts[r.pts.length - 1], h = r.h[r.h.length - 1] ?? tr?.heightAt(p.x, p.z) ?? null; const s = toScreen(P, e, p.x, p.z, h, 1.5); if (s) pts.push({ x: s.x, y: s.y, dist: s.dist, behind: s.behind, a: end }); }
-    lg.lineCap = "round"; lg.lineJoin = "round";
-    for (const pass of [0, 1]) {
-      for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1], b = pts[i];
-        if (a.behind || b.behind || a.dist < 4) continue;
-        if (Math.abs(a.x - b.x) > W || Math.abs(a.y - b.y) > H) continue; // a jump across the view: not a segment to draw
-        // (slim: seen from above the path, the stretch at your feet was a wide band across the view)
-        const d = (a.dist + b.dist) / 2, k = Math.max(0.25, Math.min(0.9, 260 / Math.max(d, 1)));
-        const w = Math.max(2, Math.min(7, 700 / Math.max(d, 1)));
-        lg.beginPath(); lg.moveTo(a.x, a.y); lg.lineTo(b.x, b.y);
-        if (pass === 0) { lg.strokeStyle = `rgba(10, 20, 45, ${0.35 * k})`; lg.lineWidth = w + 3; }
-        else { lg.strokeStyle = `rgba(150, 190, 255, ${k})`; lg.lineWidth = w; }
-        lg.stroke();
-      }
-    }
-    // chevrons along it, pointing the way
-    lg.fillStyle = "rgba(255,255,255,0.9)";
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1], b = pts[i];
-      if (a.behind || b.behind || b.dist > 400 || a.dist < 8) continue;
-      if (Math.floor(a.a / 40) === Math.floor(b.a / 40)) continue;
-      const ang = Math.atan2(b.y - a.y, b.x - a.x), sz = Math.max(2.5, Math.min(6, 500 / Math.max(b.dist, 1)));
-      lg.save(); lg.translate(b.x, b.y); lg.rotate(ang);
-      lg.beginPath(); lg.moveTo(sz, 0); lg.lineTo(-sz * 0.7, -sz * 0.8); lg.lineTo(-sz * 0.2, 0); lg.lineTo(-sz * 0.7, sz * 0.8); lg.closePath(); lg.fill();
-      lg.restore();
-    }
+    // the way itself is laid on the ground by the 3D view (setRoute); over Google's view its pins mark the turn and
+    // the destination too, so nothing is drawn over the view here
+    clearLine();
+    if (bd()?.routeByGoogle) { goal.hidden = true; return; }
+    const tr = bd()?.terrain, end = r.cum[r.cum.length - 1], W = innerWidth, H = innerHeight;
+    const pts: { x: number; y: number; behind: boolean }[] = [];
+    { const p = r.pts[r.pts.length - 1], h = r.h[r.h.length - 1] ?? tr?.heightAt(p.x, p.z) ?? null; const s = toScreen(P, e, p.x, p.z, h, 1.5); if (s) pts.push({ x: s.x, y: s.y, behind: s.behind }); }
     // the destination: a flag where it is, with its name and how far is left
     const last = pts[pts.length - 1], M = 30;
     const show = !!last && !last.behind && last.x > M && last.x < W - M && last.y > M && last.y < H - M;
@@ -376,6 +354,7 @@ export function createNav(ctx: NavCtx) {
     $s(".nv-arrow", bar).style.transform = `rotate(${(bearingOf(cur, ahead) - h + 540) % 360 - 180}deg)`;
     // the marker: the next turn (or the end), a few metres over the ground there
     const { t, d } = nextTurn();
+    if ((t ? t.i : -1) !== pushedTurn) pushRoute(t); // the next turn's pin moves on as you pass each one
     const tp = t ? { x: t.x, z: t.z } : r.pts[r.pts.length - 1];
     const ti = t ? t.i : r.pts.length - 1;
     const tr = bd()?.terrain, gh = r.h[ti] ?? tr?.heightAt(tp.x, tp.z) ?? null;
@@ -385,7 +364,8 @@ export function createNav(ctx: NavCtx) {
     const s = P.screenOfLocal({ x: dx / L, y: dy / L, z: dz / L });
     if (!s) return;
     const M = 36, inView = !s.behind && s.x > M && s.x < innerWidth - M && s.y > M && s.y < innerHeight - M;
-    mark.hidden = !inView; edge.hidden = inView;
+    // (over Google's view its own pin marks the turn, on its ground; the edge arrow still points to it when it's off screen)
+    mark.hidden = !inView || !!bd()?.routeByGoogle; edge.hidden = inView;
     if (inView) {
       mark.style.transform = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px)`;
       $s("small", mark).textContent = fmtWalkDist(d);

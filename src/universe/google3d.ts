@@ -21,6 +21,9 @@ export type Google3D = {
   setFilter(f: string): void;
   /** Farside draws Google's frame itself: the viewer's own element still renders, unseen. */
   setVeiled(on: boolean): void;
+  /** A walking route drawn by Google's viewer itself, clamped to its own ground (hidden behind its buildings and hills),
+   *  with pins at the next turn and the destination; null clears it. */
+  setRoute(r: { path: { lat: number; lng: number }[]; next?: { lat: number; lng: number; label: string } | null; dest: { lat: number; lng: number; label: string } } | null): void;
   /** Google's own drawn frame (its canvas, kept readable), to tell its sky from its buildings pixel by pixel; null if
    *  it couldn't be found. */
   readonly frame: HTMLCanvasElement | null;
@@ -69,6 +72,9 @@ function loadMaps(key: string): Promise<boolean> {
 }
 
 export function google3d(key: string): Google3D {
+  type Lib = { Map3DElement: new (o: object) => Map3D; Polyline3DElement?: new (o: object) => HTMLElement & Record<string, unknown>; Marker3DElement?: new (o: object) => HTMLElement & Record<string, unknown> };
+  let api!: Google3D; // (assigned below, before the viewer can be ready)
+  let lib: Lib | null = null, routeEls: HTMLElement[] = [], pending: Parameters<Google3D['setRoute']>[0] | undefined;
   let ok = false, failed = false, steady = false, el: Map3D | null = null, jumpAt = performance.now(), stillSince = performance.now();
   let last = { lat: NaN, lng: NaN, alt: NaN, heading: NaN, tilt: NaN, fov: NaN };
   hookCanvases();
@@ -80,19 +86,21 @@ export function google3d(key: string): Google3D {
     if (!navigator.onLine || !(await loadMaps(key))) { failed = true; return; }
     try {
       const g = (window as unknown as { google: { maps: { importLibrary(n: string): Promise<{ Map3DElement: new (o: object) => Map3D }> } } }).google;
-      const { Map3DElement } = await g.maps.importLibrary('maps3d');
+      lib = (await g.maps.importLibrary('maps3d')) as unknown as Lib;
+      const { Map3DElement } = lib;
       el = new Map3DElement({ mode: 'SATELLITE', defaultUIHidden: true });
       el.style.cssText = 'width:100%;height:100%;display:block;';
       el.addEventListener('gmp-steadychange', (e) => { steady = !!(e as unknown as { isSteady: boolean }).isSteady; (window as unknown as { __g3dSteady: boolean }).__g3dSteady = steady; if (steady) ok = true; });
       el.addEventListener('gmp-error', () => { failed = true; console.info('[farside] Google 3D Maps failed to start'); });
       box.append(el); (window as unknown as { __g3d: unknown }).__g3d = el;
       ok = true;
+      if (pending !== undefined) { const r = pending; pending = undefined; api.setRoute(r); }
     } catch (e) { failed = true; console.info('[farside] Google 3D Maps unavailable', e); }
   })();
   // Google's auth failure (key not allowed for the Maps JavaScript API): no viewer
   (window as unknown as { gm_authFailure?: () => void }).gm_authFailure = () => { failed = true; console.info('[farside] Google 3D Maps: key refused'); };
 
-  return {
+  api = {
     get ok() { return ok && !failed; },
     get failed() { return failed; },
     // Google's own signal that the view is fully drawn; only if it never comes, a generous limit (a still camera for a
@@ -121,9 +129,28 @@ export function google3d(key: string): Google3D {
       el.fov = Math.max(5, Math.min(80, c.fov));
     },
     get frame() { return el && ok && !failed ? googleCanvas() : null; },
+    setRoute(r) {
+      if (!el || !lib) { pending = r; return; }
+      for (const e of routeEls) e.remove();
+      routeEls = [];
+      if (!r || r.path.length < 2 || !lib.Polyline3DElement) return;
+      const path = r.path.map((p) => ({ lat: p.lat, lng: p.lng }));
+      // the way: a pale blue band with a dark edge, on the ground; where a building or a hill is in front, it's hidden
+      const line = new lib.Polyline3DElement({ altitudeMode: 'CLAMP_TO_GROUND', strokeColor: 'rgba(150, 190, 255, 0.95)', strokeWidth: 9, outerColor: 'rgba(12, 24, 52, 0.75)', outerWidth: 0.35, drawsOccludedSegments: false, zIndex: 10 });
+      // (the property was renamed from coordinates to path; set both)
+      try { (line as unknown as { path: unknown }).path = path; } catch { /* older */ }
+      try { (line as unknown as { coordinates: unknown }).coordinates = path; } catch { /* newer */ }
+      el.append(line); routeEls.push(line);
+      if (lib.Marker3DElement) {
+        const pin = (p: { lat: number; lng: number; label: string }) => { const m = new lib!.Marker3DElement!({ position: { lat: p.lat, lng: p.lng }, altitudeMode: 'CLAMP_TO_GROUND', extruded: true, label: p.label }); el!.append(m); routeEls.push(m); };
+        pin(r.dest);
+        if (r.next) pin(r.next);
+      }
+    },
     setVeiled(on) { const o = on ? '0' : ''; if (box.style.opacity !== o) box.style.opacity = o; },
     setShown(on) { box.style.visibility = on ? 'visible' : 'hidden'; },
     setFilter(f) { if (box.style.filter !== f) box.style.filter = f; },
     dispose() { failed = true; el?.remove(); el = null; box.remove(); },
   };
+  return api;
 }
