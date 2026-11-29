@@ -211,6 +211,8 @@ export function initShell(opts: ShellOptions) {
     $("appbar").querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === m)));
   };
   $("appbar").querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode as typeof mode)));
+  // entered over the camera (a phone's "Explore with camera"): the switch says so
+  if (document.body.classList.contains("ar")) { mode = "ar"; $("appbar").querySelectorAll<HTMLButtonElement>("[data-mode]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === "ar"))); }
   // keep the switch honest when 3D space is opened or closed some other way (keyboard, flying)
   setInterval(() => {
     const u = universe(); if (!u || mode === "ar") return;
@@ -270,21 +272,22 @@ export function initShell(opts: ShellOptions) {
   const showAi = async () => {
     const pill = $("ai");
     const a = LM ? await nanoAvailability(() => void showAi()) : "unavailable";
-    if (a === "checking") { pill.className = "pill"; pill.innerHTML = `<span class="dot"></span><span>Checking AI…</span>`; return; }
+    if (a === "checking") { pill.className = "pill"; pill.innerHTML = `<span class="dot"></span><span class="ai-t">Checking AI…</span>`; return; }
     if (a === "available") {
       if (!warmed) { warmed = true; setTimeout(() => void guide.warm(), 3000); }
       pill.className = "pill device";
-      pill.innerHTML = `<span class="dot"></span><span>On-device AI · works offline</span>`;
+      pill.innerHTML = `<span class="dot"></span><span class="ai-t">On-device AI · works offline</span>`;
     } else if (a === "downloadable" || a === "downloading") {
       pill.className = "pill";
-      pill.innerHTML = `<span class="dot"></span><span>Map &amp; sky data ·</span><button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button>`;
+      pill.innerHTML = `<span class="dot"></span><span class="ai-t">Map &amp; sky data · <button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button></span>`;
       $("dl").onclick = () => {
         $("dl").textContent = "getting on-device AI…";
         guide.prepare((f) => { const b = document.getElementById("dl"); if (b) b.textContent = `on-device AI ${Math.round(f * 100)}%`; }).then(showAi, showAi);
       };
     } else {
       pill.className = "pill cloud";
-      pill.innerHTML = `<span class="dot"></span><span>Map &amp; sky data · on-device AI needs Chrome</span>`;
+      // (no phone browser has Gemini Nano yet: there it is honestly a desktop Chrome feature)
+      pill.innerHTML = `<span class="dot"></span><span class="ai-t">Map &amp; sky data · ${opts.phone ? "on-device AI on desktop Chrome" : "on-device AI needs Chrome"}</span>`;
     }
   };
   showAi();
