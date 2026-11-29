@@ -12,6 +12,8 @@ import { cardSheet } from "./mobile";
 /** A card opening as a bottom sheet (a phone): what it is about is turned to the upper part of the view, not under it. */
 const lift = () => (cardSheet() ? 0.5 : 0);
 import { createMap } from "./map";
+import { createNav, wantsGentle, type Nav } from "../nav/nav";
+import { routeTemplate } from "../nav/route";
 import { meansHere, travelRequest } from "./travel-intent";
 import { classify, hourAt, totalCover, trend, type Forecast } from "../engine/weather";
 import type { AnnotationTarget } from "../universe/annotate.js";
@@ -66,6 +68,7 @@ function weatherFacts(): Record<string, unknown> | undefined {
 /** Travel on Earth: you land at a place, your surroundings are built there and the sky re-forms over it. */
 let home: Obs | null = null;
 let map: ReturnType<typeof createMap> | null = null;
+let nav: Nav | null = null;
 async function landAt(lat: number, lon: number, label: string) {
   const v = universe(), obs = shellObs!;
   map?.hide();
@@ -168,7 +171,10 @@ export function initShell(opts: ShellOptions) {
 
   // ---------------------------------------------------------------- the map (zoom out past the widest view, Map, or M)
   map = createMap({
-    here: () => ({ lat: obs.lat, lon: obs.lon, label: obs.label }),
+    // (while walking: where the walk has taken you, not where the place was built)
+    here: () => ({ ...(nav?.here() ?? { lat: obs.lat, lon: obs.lon }), label: obs.label }),
+    overlay: (d) => nav?.drawMap(d),
+    walk: (lat, lon, label) => void walkTo({ lat, lon, name: label }, `Walk to ${label}`),
     heading: () => (mapFrom ?? universe()?.heading() ?? null),
     landmarks: () => universe()?.landmarks ?? [],
     go: (lat, lon, label) => { mapFrom = null; void landAt(lat, lon, label); },
@@ -181,6 +187,15 @@ export function initShell(opts: ShellOptions) {
     save: () => document.querySelector<HTMLButtonElement>('#tools [data-id="save"]')?.click(),
     // down from the map: looking out again the way you were facing
     back: () => { const u = universe(); if (u && mapFrom !== null) { u.setFov(60); u.turnToDir(dirFor(mapFrom, 6), 1.1); } mapFrom = null; },
+  });
+  nav = createNav({
+    origin: () => ({ lat: obs.lat, lon: obs.lon }),
+    setOrigin: (lat, lon) => { Object.assign(obs, { lat, lon }); },
+    landmarks: () => universe()?.landmarks ?? [],
+    map: () => map,
+    jump: (lat, lon, label) => { mapFrom = null; void landAt(lat, lon, label); },
+    onStart: () => { mapFrom = null; $("reply").replaceChildren(); document.body.classList.remove("asking"); closeCard(); universe()?.closeObject(); },
+    phone: opts.phone,
   });
   // rising to the map: you look down at the ground where you stand, and the map takes over from there
   let mapFrom: number | null = null;
@@ -457,7 +472,9 @@ async function ask(question: string, obs: Obs) {
   if (map?.open) {
     const name = dest?.toLowerCase().replace(/^(?:the|a|an)\s+/, "");
     const onMap = !!name && (u0?.landmarks ?? []).some((l) => l.name.toLowerCase() === name);
-    const elsewhere = !!dest && !onMap && !!travelRequest(question) && !/\b(nearest|closest|best|good|nice|highest|somewhere|something|view)\b/i.test(dest);
+    // (a kind of place, "a viewpoint, but not too steep", "the nearest church", is chosen from the map, not searched for)
+    const elsewhere = !!dest && !onMap && !!travelRequest(question) && !/\b(nearest|closest|best|good|nice|highest|somewhere|something|view)\b/i.test(dest)
+      && !/^(?:a|an|some)\s/i.test(dest) && !KINDS.some(([k]) => k.test(dest));
     if (!elsewhere) {
       // (the English phrasings only matter with no model: the model itself says whether they want to go)
       const goWords = !!travelRequest(question) || /^(?:(?:can|could|would)\s+you\s+)?(?:please\s+)?(?:take|bring|fly|send|get|lead)\s+(?:me|us)\b|\blet'?s\s+go\b|\bi\s+(?:want|wanna|'d like)\s+to\s+go\b/i.test(question);
@@ -561,7 +578,7 @@ async function ask(question: string, obs: Obs) {
 
 /** Places the map's own words name ("viewpoint", "castle", "peak"), for answering with no model. */
 const KINDS: [RegExp, RegExp][] = [
-  [/\bview(point)?s?\b|\blookout\b|\bpanorama\b/i, /viewpoint/], [/\bchurch(es)?\b|\bcathedral\b|\bbasilica\b|\bworship\b/i, /place_of_worship|church|cathedral/],
+  [/\bview(point)?s?\b|\blookout\b|\bpanorama\b/i, /viewpoint/], [/\bchurch(es)?\b|\bcathedral\b|\bbasilica\b|\bworship\b/i, /place_of_worship|church|cathedral|christian/],
   [/\bcastles?\b|\bfort(ress)?\b/i, /castle|fort/], [/\bmuseums?\b/i, /museum/], [/\btowers?\b/i, /tower|mast/], [/\bmonuments?\b|\bmemorial\b/i, /monument|memorial/],
   [/\bpeaks?\b|\bmountains?\b|\bsummits?\b|\bhigh\b|\bclimb\b/i, /^peak$/], [/\btowns?\b|\bvillages?\b|\bcit(y|ies)\b/i, /^(city|town|village)$/],
 ];
@@ -608,16 +625,58 @@ async function askMap(question: string, goWords = false) {
     for (const m of re ? text.matchAll(re) : []) { c.answer.append(text.slice(i, m.index)); const b = document.createElement("button"); b.type = "button"; b.className = "ref"; b.textContent = m[0]; const n = named.find((x) => x.toLowerCase() === m[0].toLowerCase())!; b.onclick = () => map?.mark([n]); c.answer.append(b); i = m.index! + m[0].length; }
     c.answer.append(text.slice(i)); }
   c.set("answer", "done", "Answer", { text: `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t0)}`, cls: r.step.source });
-  const found = map.mark(named);
+  const found = dest ? [] : map.mark(named);
   if (found.length) {
     c.actions.hidden = false;
     const goL = (l: Landmark) => { $("reply").replaceChildren(); document.body.classList.remove("asking"); void landAt(l.lat, l.lon, l.name); };
     c.actions.replaceChildren(...found.slice(0, 2).map((l) => btn(`Go to ${l.name}`, () => goL(l))));
-    // "take me to…" (in any language: the model says so): the one it chose, after a moment to read why
-    if (dest) { const l = found.find((x) => x.name === dest) ?? found[0]; setTimeout(() => { if (map?.open && $("reply").contains(c.el)) goL(l); }, 3200); }
   }
   c.sources.hidden = false; c.sources.textContent = "Based on: OpenStreetMap places around you" + (r.reply ? "" : " (no AI: nearest match)");
+  // "take me to…" (in any language: the model says so): a walk to the one it chose, worked out and explained
+  if (dest) { const l = L.find((x) => x.name === dest); if (l) await walkTo(l, question, c, r.reply?.answer); else map.mark(named); }
   busy = false; $<HTMLButtonElement>("go").disabled = false;
+}
+
+/**
+ * A walk to a place: the route worked out from the saved streets (offline), drawn on the map, then worded by the guide
+ * on-device from the route's own facts ("About 12 minutes, 80 m up, past the Franciscan monastery…"), in the language
+ * of the question. Beyond the saved area or with no way on foot: said so, and the jump (Farside's travel) offered.
+ */
+async function walkTo(to: { lat: number; lon: number; name: string }, question: string, c?: ReturnType<typeof card>, said?: string) {
+  if (!nav || !map) return;
+  const own = !c;
+  if (!c) { c = card(question); c.set("understand", "done", `Walk to ${to.name}`, { text: "Map", cls: "engine" }); c.answer.hidden = true; $("reply").replaceChildren(c.el); document.body.classList.add("asking"); }
+  const box = document.createElement("div"); box.className = "route-say"; box.textContent = "Working out the walk…";
+  c.answer.after(box);
+  const jump = () => { nav?.clear(); $("reply").replaceChildren(); document.body.classList.remove("asking"); void landAt(to.lat, to.lon, to.name); };
+  const t0 = performance.now();
+  const res = await nav.planTo(to, { avoidSteep: wantsGentle(question) });
+  c.set("compute", "done", res.ok ? `Walking route · ${fmtMs(performance.now() - t0)}` : "No walking route", { text: "OpenStreetMap · offline", cls: "engine" });
+  c.actions.hidden = false;
+  if (!res.ok) {
+    box.textContent = res.text;
+    if (own) c.set("answer", "done", "No walk", { text: "OpenStreetMap", cls: "engine" });
+    c.actions.replaceChildren(btn(`Jump to ${to.name}`, jump));
+    (window as unknown as { __walk?: unknown }).__walk = { ok: false, reason: res.reason, text: res.text };
+    map.mark([to.name]);
+    return;
+  }
+  const plan = res.plan;
+  nav.show(plan);
+  const startB = btn("Start", () => { $("reply").replaceChildren(); document.body.classList.remove("asking"); nav?.start(); });
+  startB.className = "primary";
+  c.actions.replaceChildren(startB, btn("Jump there", jump));
+  box.textContent = "";
+  const tag = document.createElement("span"); tag.className = "tag";
+  const text = document.createElement("span"); box.append(text);
+  const t1 = performance.now();
+  const r = await guide.explainRoute(question, plan.facts, (soFar) => { text.textContent = soFar; }, undefined, said);
+  const words = r.text ?? routeTemplate(plan.facts);
+  text.textContent = words;
+  tag.textContent = `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t1)}`; tag.classList.add(r.step.source); box.append(" ", tag);
+  if (own) c.set("answer", "done", "The walk", { text: `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t1)}`, cls: r.step.source });
+  nav.refit();
+  (window as unknown as { __walk?: unknown }).__walk = { ok: true, facts: plan.facts, text: words, source: r.step.source, ms: r.step.ms, error: r.step.error };
 }
 
 function btn(text: string, onclick: () => void) {

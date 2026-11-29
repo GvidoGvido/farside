@@ -11,7 +11,7 @@
 import Pbf from "pbf";
 import { VectorTile } from "@mapbox/vector-tile";
 import { BUILD_KM, decodeTerrarium, lonLatToTile, ofmTemplate, terrainUrl, tileToLonLat } from "../universe/osm-world";
-import { fmtDist, landmarkPriority, type Landmark } from "../universe/landmarks";
+import { fmtDist, landmarkPriority, type Landmark, kindName } from "../universe/landmarks";
 import { compass } from "../engine/sky";
 import { savedAt } from "./offline";
 
@@ -28,7 +28,12 @@ export type MapCtx = {
   save(): void;
   /** Back in the view where you stand (not after travelling: the landing has its own arrival). */
   back?(): void;
+  /** Walk there (a route on foot, see src/nav): offered beside "Go there" when set. */
+  walk?(lat: number, lon: number, label: string): void;
+  /** Draws over the map, under where you are (the walking route). */
+  overlay?(d: MapOverlay): void;
 };
+export type MapOverlay = { g: CanvasRenderingContext2D; W: number; H: number; zoom: number; toScreen(lat: number, lon: number): { x: number; y: number } };
 
 const DEG = Math.PI / 180;
 const MIN_Z = 9, MAX_Z = 18;
@@ -345,6 +350,8 @@ export function createMap(ctx: MapCtx) {
       g.fillStyle = "#ffb547"; g.fill(); g.beginPath(); g.arc(p.x, p.y - 17, 3, 0, Math.PI * 2); g.fillStyle = "#121317"; g.fill();
     }
 
+    if (ctx.overlay) { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.save(); ctx.overlay({ g, W, H, zoom, toScreen: (la, lo) => { const w = world(la, lo); return toScreen(w.x, w.y); } }); g.restore(); }
+
     // you: a dot, and a cone the way you were looking
     const hd = ctx.heading();
     if (hd !== null) {
@@ -407,16 +414,18 @@ export function createMap(ctx: MapCtx) {
     const acts = document.createElement("div"); acts.className = "m-pop-a";
     const btn = (t: string, primary: boolean, f: () => void) => { const b = document.createElement("button"); b.type = "button"; b.textContent = t; if (primary) b.className = "primary"; b.onclick = f; acts.append(b); };
     if (picked.kind === "lm") {
-      const lm = picked.lm, sub = lm.kind === "landmark" ? lm.sub.replace(/_/g, " ") : KIND[lm.kind];
+      const lm = picked.lm, sub = lm.kind === "landmark" ? kindName(lm.sub) : KIND[lm.kind];
       h.textContent = lm.name;
       sm.textContent = [sub, lm.kind === "peak" && lm.elevation ? `${Math.round(lm.elevation).toLocaleString("en-US")} m` : "", where(lm.lat, lm.lon)].filter(Boolean).join(" · ");
-      btn("Go there", true, () => go(lm.lat, lm.lon, lm.name));
+      if (ctx.walk) btn("Walk there", true, () => { picked = null; pop.hidden = true; ctx.walk!(lm.lat, lm.lon, lm.name); });
+      btn(ctx.walk ? "Jump there" : "Go there", !ctx.walk, () => go(lm.lat, lm.lon, lm.name));
       btn("Ask about it", false, () => { const l = lm; close(() => ctx.look(l)); });
     } else {
       const p = picked;
       h.textContent = "Dropped pin";
       sm.textContent = `${Math.abs(p.lat).toFixed(4)}°${p.lat >= 0 ? "N" : "S"} ${Math.abs(p.lon).toFixed(4)}°${p.lon >= 0 ? "E" : "W"} · ${where(p.lat, p.lon)}`;
-      btn("Go here", true, () => go(p.lat, p.lon, nearestName(p.lat, p.lon)));
+      if (ctx.walk) btn("Walk here", true, () => { picked = null; pop.hidden = true; ctx.walk!(p.lat, p.lon, nearestName(p.lat, p.lon)); });
+      btn(ctx.walk ? "Jump here" : "Go here", !ctx.walk, () => go(p.lat, p.lon, nearestName(p.lat, p.lon)));
     }
     pop.append(h, sm, acts);
     placePop();
@@ -531,6 +540,18 @@ export function createMap(ctx: MapCtx) {
     get open() { return open; },
     show, close, hide,
     toggle() { if (open) close(); else void show(); },
+    /** Frames a set of points (a route) in the upper part of the screen, clear of the answer card under it. */
+    fit(pts: { lat: number; lon: number }[], band?: { top: number; bottom: number }) {
+      if (!pts.length || !open) return;
+      const ws = pts.map((p) => world(p.lat, p.lon));
+      const x0 = Math.min(...ws.map((p) => p.x)), x1 = Math.max(...ws.map((p) => p.x)), y0 = Math.min(...ws.map((p) => p.y)), y1 = Math.max(...ws.map((p) => p.y));
+      // between what covers the map above and below (a summary on top, the answer card under it), if that leaves room
+      let top = band?.top ?? H * 0.18, bottom = band?.bottom ?? H * 0.54;
+      if (bottom - top < 100) bottom = top + 100; // (a tall answer card: the route small, but above it)
+      const z = Math.min(17.5, Math.max(MIN_Z, Math.log2(Math.min((W - 80) / Math.max(x1 - x0, 1e-9), (bottom - top - 30) / Math.max(y1 - y0, 1e-9)))));
+      picked = null; pop.hidden = true;
+      flyTo({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 + (H * 0.5 - (top + bottom) / 2) / 2 ** z, z }, 900);
+    },
     /** Marks the places an answer named and frames them; returns those it found. */
     mark(names: string[]) {
       const L = ctx.landmarks(), found = names.map((n) => L.find((l) => l.name === n)).filter((l): l is Landmark => !!l);
@@ -557,9 +578,9 @@ export function createMap(ctx: MapCtx) {
         ...L.filter((l) => l.kind === "peak").sort(near).slice(0, 4),
       ]);
       const words = question.toLowerCase().match(/[a-z]{4,}/g) ?? [];
-      for (const l of L.sort(near)) if (pick.size < 36 && words.some((w) => l.sub.toLowerCase().includes(w.replace(/e?s$/, "")) || l.name.toLowerCase().includes(w))) pick.add(l);
+      for (const l of L.sort(near)) if (pick.size < 36 && words.some((w) => `${l.sub} ${kindName(l.sub)}`.toLowerCase().includes(w.replace(/e?s$/, "")) || l.name.toLowerCase().includes(w))) pick.add(l);
       return [...pick].sort(near).map((l) => ({
-        name: l.name, kind: l.kind === "landmark" ? l.sub.replace(/_/g, " ") : l.kind === "place" ? l.sub : "mountain peak",
+        name: l.name, kind: l.kind === "landmark" ? kindName(l.sub) : l.kind === "place" ? l.sub : "mountain peak",
         distance: fmtDist(l.distM), direction: compass(l.bearing),
         ...(l.kind === "peak" && l.elevation ? { height_m: Math.round(l.elevation) } : {}),
       }));

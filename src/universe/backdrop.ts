@@ -189,6 +189,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const NEAR_M = 600;
   let nearOffset = 0; // Google's heights are above the ellipsoid, the terrain's above sea level: the difference here
   const oSky = new Float32Array(BINS).fill(-1); // the free world's part of the skyline (near buildings in the hybrid)
+  // where the free world's skyline was worked out from: again once the eye has walked 25 m from there
+  const skyAt = new THREE.Vector2();
+  const skyMoved = () => Math.hypot(eyeXZ.x - skyAt.x, eyeXZ.y - skyAt.y) >= 25;
   let at = { lat: 0, lon: 0 }, googleTimer = 0, skyEye = NaN, skyVer = -1;
   const GOOGLE_WAIT_MS = 20000;
 
@@ -489,9 +492,20 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
   const skyline = new Float32Array(BINS).fill(-1); let scanBin = 0; // Google's part of the skyline
   const camAt = new THREE.Vector3();
   const eye = () => new THREE.Vector3(eyeXZ.x, (ground ?? 0) + eyeUp + eyeLift, eyeXZ.y);
+  // Walking (navigation): the eye moves within the place instead of the place being built again. The ground follows the
+  // terrain from where the walk began (Google's ground there, plus how much the terrain rises or falls since), and the
+  // ground probe no longer picks a spot near the place's centre.
+  let walk: { g0: number; h0: number } | null = null;
+  const terrainH = (x: number, z: number) => (osm?.ready ? osm.heightAt(x, z) : null);
+  function walkGround() {
+    if (!walk) return;
+    const h = terrainH(eyeXZ.x, eyeXZ.y);
+    if (h !== null) ground = walk.g0 + (Math.max(h, 0) - walk.h0);
+    eyeLift = 0;
+  }
   // the street, not the roof or spire you might be standing next to (and on a summit, the summit)
   function probeGround() {
-    if (!tiles || probeN++ % 20) return;
+    if (!tiles || probeN++ % 20 || walk) return;
     // 24 probes on rings out to 150 m, cast from above the highest mountains (a probe starting inside a summit
     // found the mountain's underside)
     const pts: { x: number; z: number; y: number; top: number }[] = [];
@@ -982,6 +996,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     roundRes = w;
   }
   function place(lat: number, lon: number) {
+    walk = null; skyAt.set(0, 0);
     placedAt = performance.now(); roundYaw = NaN; sweepI = -1; weatherIn = false; datum = null; datumN = 0; wholeHere = false; shownHere = false; eyeLift = 0; eyeXZ.set(0, 0); pickedXZ.set(0, 0); spotVer = -1; settledFor.set(NaN, NaN);
     const ecef = new Geodetic(radians(lon), radians(lat), 0).toECEF();
     const e = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector3();
@@ -1101,9 +1116,26 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
     get source() { return source; },
     nearRadius: NEAR_M,
     /** Terrain heights (above sea level, horizon frame) and your eye on the same scale, once all of it is in. */
-    get terrain() { return osm?.terrainDone && osm.ground !== null ? { heightAt: osm.heightAt, eyeY: datum !== null && ground !== null ? ground + eyeUp + eyeLift - datum : osm.ground + eyeUp + eyeLift, get key() { return `${at.lat},${at.lon},${Math.round(this.eyeY / 10)}`; } } : null; },
+    get terrain() { return osm?.terrainDone && osm.ground !== null ? { heightAt: osm.heightAt, eyeY: walk && ground !== null ? ground + eyeUp + eyeLift - (datum ?? nearOffset) : datum !== null && ground !== null ? ground + eyeUp + eyeLift - datum : osm.ground + eyeUp + eyeLift, get key() { return `${at.lat},${at.lon},${Math.round(this.eyeY / 10)}`; } } : null; },
     get ground() { return ground; },
     place,
+    /** Where your eye is (metres from the place's origin: x east, z south; y above the tiles' sea level). */
+    get eyePos() { return { x: eyeXZ.x, z: eyeXZ.y, y: (ground ?? 0) + eyeUp + eyeLift }; },
+    /** True while walking (the eye follows walkTo, not the ground probe). */
+    get walking() { return !!walk; },
+    /** Moves the eye to a point of the current place (metres from its origin), on the ground there, without building
+     *  the place again. Google's view follows (it is driven from the eye). */
+    walkTo(x: number, z: number) {
+      if (!walk) {
+        const h0 = terrainH(eyeXZ.x, eyeXZ.y);
+        if (h0 === null) { eyeXZ.set(x, z); return false; }
+        // (no ground measured, as on a phone, where the camera is the view: the terrain's own height stands in)
+        walk = { g0: ground ?? Math.max(h0, 0), h0: Math.max(h0, 0) };
+      }
+      eyeXZ.set(x, z); walkGround(); return true;
+    },
+    /** Stops following a walk; the eye stays where it is (reset: back to the spot the place opened at). */
+    walkOff(reset = false) { walk = null; if (reset) { eyeXZ.set(pickedXZ.x, pickedXZ.y); } },
     /** Google's 3D Maps is the ground (behind the canvas): the canvas must stay clear where it shows. */
     get photoReal() { return photo(); },
     get osmBuildings() { return osm?.buildings.length ?? 0; },
@@ -1197,6 +1229,7 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       camera.fov = o.fov; camera.aspect = o.aspect; camera.updateProjectionMatrix();
       // once you are there, a change of where you stand (a spot found inside a tower as detail came in) glides over
       // instead of jumping; while unseen, straight there
+      walkGround();
       const eyeNow = eye();
       if (!shownHere || camAt.distanceTo(eyeNow) > 600) camAt.copy(eyeNow); else camAt.lerp(eyeNow, 0.06);
       camera.position.copy(camAt); camera.quaternion.copy(o.camLocal); camera.updateMatrixWorld();
@@ -1283,9 +1316,9 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
       if (source === 'hybrid' && osm) {
         const g0 = osm.ground;
         if (osm.ready && ground !== null && g0 !== null) {
-          nearOffset = datum ?? ground - g0;
+          if (!walk || datum !== null) nearOffset = datum ?? ground - g0;
           const ey = ground + eyeUp + eyeLift - nearOffset;
-          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer) { oSky.set(osm.skyline(ey)); skyEye = ey; skyVer = osm.version; }
+          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer || skyMoved()) { skyAt.copy(eyeXZ); oSky.set(osm.skyline(ey, eyeXZ.x, eyeXZ.y)); skyEye = ey; skyVer = osm.version; }
         }
       }
       if (tiles) {
@@ -1320,13 +1353,13 @@ export function backdrop(renderer: THREE.WebGLRenderer, opts: { mapsKey: string;
           if (!g3d || g3d.failed) plantTrees(); // Google's 3D Maps has the real trees
           // where you stand in the free world: open ground near the point, clear of the buildings (it stood you inside
           // a Midtown tower, and on a roof in Venice); looked for again as more buildings arrive, until you are there
-          if (!shownHere && osm.version !== spotVer && (performance.now() - spotAt > 1500 || osm.progress >= 1)) { spotVer = osm.version; spotAt = performance.now(); osmSpot(osm); }
-          const gh = osm.heightAt(eyeXZ.x, eyeXZ.y);
-          ground = gh === null ? osm.ground : Math.max(gh, 0); ready = true;
+          if (!shownHere && !walk && osm.version !== spotVer && (performance.now() - spotAt > 1500 || osm.progress >= 1)) { spotVer = osm.version; spotAt = performance.now(); osmSpot(osm); }
+          if (!walk) { const gh = osm.heightAt(eyeXZ.x, eyeXZ.y); ground = gh === null ? osm.ground : Math.max(gh, 0); }
+          ready = true;
           // the skyline is worked out from the terrain and buildings directly (no ray casts), again when the eye
           // moves or new buildings arrive
           const ey = (ground ?? 0) + eyeUp;
-          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer) { oSky.set(osm.skyline(ey)); skyEye = ey; skyVer = osm.version; }
+          if (Math.abs(ey - skyEye) > 2 || osm.version !== skyVer || skyMoved()) { skyAt.copy(eyeXZ); oSky.set(osm.skyline(ey, eyeXZ.x, eyeXZ.y)); skyEye = ey; skyVer = osm.version; }
           loadedK = Math.min(1, loadedK + 0.02);
         }
         if (performance.now() - creditT > 1000) {

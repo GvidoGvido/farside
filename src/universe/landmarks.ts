@@ -102,6 +102,12 @@ export function dirFor(bearing: number, alt: number) {
   return { x: Math.sin(a) * Math.cos(e), y: Math.sin(e), z: -Math.cos(a) * Math.cos(e) };
 }
 
+/** What a landmark is, in plain words: OpenStreetMap files places of worship under their religion ("christian"). */
+export function kindName(sub: string) {
+  const r: Record<string, string> = { christian: "church", muslim: "mosque", jewish: "synagogue", buddhist: "temple", hindu: "temple", sikh: "gurdwara", shinto: "shrine", place_of_worship: "place of worship" };
+  return r[sub] ?? sub.replace(/_/g, " ");
+}
+
 /** How much a label is worth showing when labels compete for space (bigger wins). */
 export function landmarkPriority(l: Landmark) {
   const near = Math.max(0, 1 - l.distM / 60000);

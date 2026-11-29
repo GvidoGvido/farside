@@ -73,6 +73,18 @@ const MAP_SYSTEM =
   "If nothing on the list fits, say so. Plain words, no markdown, no lists. places: only the places your answer names, exactly as listed, the one you recommend first. " +
   "wants_to_go: true when they ask to be taken, brought, to go or to travel somewhere, in any language (take me, bring mich, emmène-moi, llévame, 連れて行って); otherwise false.";
 
+const ROUTE_SYSTEM =
+  "You are Farside, a calm walking guide. A walking route has been worked out and is given as facts (JSON): where to, " +
+  "distance, walking_time, climb_up, climb_down, steepest grade, the turns at junctions in order, the main_stretches (the " +
+  "longest parts: a street by name, or a footpath, steps or a road), zigzag_bends if a path zigzags, and the places_passed. " +
+  "Describe the walk in at most two short sentences (about 35 words), like: About 12 min, 80 m up, past the monastery, then left onto the main street. " +
+  PLAIN_START + " " +
+  "Start with the walking time and the climb, then name one or two places passed or the main stretch, and at most one turn, copied as written. " +
+  "Every number must be copied from the facts exactly as written; never invent a number, a street or a place, and never translate names. " +
+  "Directions (left, right, sharp, footpath, steps) are words to translate into the question's language; only names stay as written. " +
+  "Only if the question asks for a gentle, flat or not too steep walk, say how steep it gets. " +
+  "Write in the language of the question (the same language as the guide's earlier answer, if given), never in English unless the question is English. Plain words, no markdown, no lists.";
+
 /** What the map guide replies: the answer, the places it names, and where to go if they asked to be taken somewhere. */
 export const mapReplySchema = Schema.object({
   properties: {
@@ -171,6 +183,18 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
     },
   });
 
+  const router: GenerativeModel = getGenerativeModel(ai, {
+    mode,
+    onDeviceParams: {
+      createOptions: { expectedInputs: LANG, expectedOutputs: LANG, initialPrompts: [{ role: "system", content: ROUTE_SYSTEM }] } as never,
+    },
+    inCloudParams: {
+      model: "gemini-3.5-flash-lite",
+      systemInstruction: ROUTE_SYSTEM,
+      generationConfig: { temperature: 0.3, maxOutputTokens: 160, thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } },
+    },
+  });
+
   const LM = (globalThis as unknown as { LanguageModel?: { availability(o: unknown): Promise<string> } }).LanguageModel;
   /** True when Gemini Nano can answer right now (downloaded, supported browser) and the mode allows it. */
   async function localReady(): Promise<boolean> {
@@ -235,6 +259,26 @@ export function createGuide(ai: AI, opts: GuideOptions = {}) {
         return { reply, step: { source, ms: Math.round(performance.now() - t) } };
       } catch (e) {
         return { reply: null, step: { source: "rules", ms: Math.round(performance.now() - t), error: (e as Error).message } };
+      }
+    },
+
+    /** Words a worked-out walking route ("About 12 min, 80 m up, past the Franciscan monastery, left at the walls"), in
+     *  the language of the question, numbers only from the facts. Null when no model can run (the caller has a template). */
+    async explainRoute(question: string, facts: Record<string, unknown>, onText?: (soFar: string, source: Source) => void, signal?: AbortSignal, said?: string): Promise<{ text: string | null; step: Step }> {
+      const t = performance.now();
+      if (mode === InferenceMode.ONLY_ON_DEVICE && !(await localReady())) return { text: null, step: { source: "rules", ms: 0 } };
+      try {
+        // (the language asked for last, where a small model heeds it: the facts' English names pulled answers into English)
+        const prompt = `Route facts (JSON): ${JSON.stringify(facts)}\n${said ? `The guide's earlier answer: ${said}\n` : ""}Question: ${question}\nDescribe the walk in the language of the question.`;
+        const r = await router.generateContentStream(prompt, { signal });
+        let text = "", source: Source = "in_cloud";
+        for await (const chunk of r.stream) { source = chunk.inferenceSource as Source; text += chunk.text(); if (text.length > 12) onText?.(plainStart(text), source); }
+        text = plainStart(text);
+        if (!text) throw new Error("empty answer");
+        onText?.(text, source);
+        return { text, step: { source, ms: Math.round(performance.now() - t) } };
+      } catch (e) {
+        return { text: null, step: { source: "rules", ms: Math.round(performance.now() - t), error: (e as Error).message } };
       }
     },
 
