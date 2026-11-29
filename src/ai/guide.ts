@@ -1,14 +1,13 @@
 // The guide: question → structured action (AI) → facts (sky engine) → answer (AI), each step labelled with where it ran.
 //
-// On-device only:
-//  · Understanding and answering run ONLY_ON_DEVICE with Gemini Nano in Chrome: private, free and offline.
-//    There is no cloud fallback, so nothing here ever costs money. Where Nano can't run, rules + the engine answer.
+// Hybrid inference through Firebase AI Logic:
+//  · PREFER_ON_DEVICE: Gemini Nano in Chrome answers when it is on this device (private, free, works with no signal at a
+//    dark-sky site); otherwise the same prompt runs in the cloud (Gemini through Firebase AI Logic, App Check protected).
 //  · On-device inference is single-turn and has no function calling, so the "tool use" happens here in code:
 //    the model picks the action as structured JSON, the engine computes, the model words the result.
-//  · Without a local model every cloud round trip costs seconds, so that path is a single pass: fast rules read the
-//    question (the sky can point at the target immediately), and one cloud call answers from the facts plus a compact
-//    snapshot of the whole sky, so it can still handle questions the rules misread.
-//  · If no model can run at all (offline and no local model), rules + the engine still answer common questions.
+//  · In the cloud every round trip costs time, so that path is a single pass: fast rules read the question (the sky can
+//    point at the target at once) and one cloud call answers from the facts plus a compact snapshot of the whole sky.
+//  · With neither (offline and no local model), rules + the engine still answer the common questions.
 import { getGenerativeModel, InferenceMode, Schema, ThinkingLevel, type AI, type GenerativeModel } from "firebase/ai";
 import { actionJsonSchema, actionSchema, guessAction, parseAction, type Action } from "./action";
 import { factsFor, skySnapshot, type Facts } from "../engine/facts";
@@ -130,7 +129,7 @@ export async function nanoAvailability(onLate?: (a: string) => void): Promise<st
 }
 
 export function createGuide(ai: AI, opts: GuideOptions = {}) {
-  const mode = opts.mode ?? InferenceMode.ONLY_ON_DEVICE;
+  const mode = opts.mode ?? InferenceMode.PREFER_ON_DEVICE;
   const understand: GenerativeModel = getGenerativeModel(ai, {
     mode,
     onDeviceParams: {
@@ -461,7 +460,7 @@ export function templateAnswer(action: Action, f: Facts, question = ""): string 
   if (typeof o.object === "string") {
     const bits = [o.now ? `${o.object} is ${o.now} right now` : o.object, o.distance ? `${o.distance} away` : "", typeof o.magnitude === "number" ? `magnitude ${o.magnitude}` : ""].filter(Boolean);
     const rs = o.rises || o.sets ? ` It rises at ${o.rises ?? "—"} and sets at ${o.sets ?? "—"}.` : "";
-    return bits.join(", ") + "." + rs + " (Straight from the sky data: on-device AI isn't available in this browser.)";
+    return bits.join(", ") + "." + rs + " (Straight from the sky data: no AI is reachable right now.)";
   }
-  return "I can't answer that one without on-device AI (Gemini Nano in Chrome). Try asking where a planet is, or what's visible now.";
+  return "I can't answer that one without the AI (no connection, and no on-device model in this browser). Try asking where a planet is, or what's visible now.";
 }

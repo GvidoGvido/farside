@@ -299,16 +299,18 @@ export function initShell(opts: ShellOptions) {
       pill.className = "pill device";
       pill.innerHTML = `<span class="dot"></span><span class="ai-t">On-device AI · works offline</span>`;
     } else if (a === "downloadable" || a === "downloading") {
-      pill.className = "pill";
-      pill.innerHTML = `<span class="dot"></span><span class="ai-t">Map &amp; sky data · <button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button></span>`;
+      // (hybrid: meanwhile the cloud answers, while there's a connection)
+      pill.className = navigator.onLine ? "pill cloud" : "pill";
+      pill.innerHTML = `<span class="dot"></span><span class="ai-t">${navigator.onLine ? "Cloud AI" : "Map &amp; sky data"} · <button class="link" id="dl">${a === "downloading" ? "getting on-device AI…" : "get on-device AI"}</button></span>`;
       $("dl").onclick = () => {
         $("dl").textContent = "getting on-device AI…";
         guide.prepare((f) => { const b = document.getElementById("dl"); if (b) b.textContent = `on-device AI ${Math.round(f * 100)}%`; }).then(showAi, showAi);
       };
     } else {
-      pill.className = "pill cloud";
-      // (no phone browser has Gemini Nano yet: there it is honestly a desktop Chrome feature)
-      pill.innerHTML = `<span class="dot"></span><span class="ai-t">Map &amp; sky data · ${opts.phone ? "on-device AI on desktop Chrome" : "on-device AI needs Chrome"}</span>`;
+      // hybrid: no Gemini Nano in this browser (no phone browser has it yet), so Gemini in the cloud answers while
+      // there's a connection; with none, the sky and map data still do
+      pill.className = navigator.onLine ? "pill cloud" : "pill";
+      pill.innerHTML = `<span class="dot"></span><span class="ai-t">${navigator.onLine ? "Cloud AI · Gemini" : `Map &amp; sky data · offline AI ${opts.phone ? "on desktop Chrome" : "needs Chrome"}`}</span>`;
     }
   };
   showAi();
