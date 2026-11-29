@@ -19,6 +19,7 @@ import type { Landmark } from "../universe/landmarks";
 import { placeTz } from "../engine/place-tz";
 import { loadSats, satTopo, satAltitudeKm, satSpeed, altAz, type Sat } from "../universe/astro.js";
 import { nextPass } from "../universe/passes.js";
+import { cardSheet, swipeToClose } from "./mobile";
 
 type Guide = ReturnType<typeof createGuide>;
 export type Anchor = { x: number; y: number; r: number; ring: number };
@@ -444,6 +445,8 @@ export function showCard(t: AnnotationTarget, ctx: CardContext) {
   };
   closeCurrent = close;
   el.querySelector<HTMLButtonElement>(".x")!.onclick = () => close();
+  // a phone: the card is a bottom sheet, swiped down to close
+  swipeToClose(el, () => close(), () => el, cardSheet);
 
   // the conversation: each turn is a full guide answer with this object (and the turns so far) as context
   const history: { q: string; a: string }[] = [];
