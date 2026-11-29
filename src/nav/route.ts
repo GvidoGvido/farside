@@ -462,13 +462,14 @@ export function turnPhrase(t: Pick<Turn, "dir" | "onto">): string {
 /** What the guide gets to word a route: only numbers it may say, already rounded and formatted. */
 export function routeFacts(r: Route, dest: string, passed: { name: string; along: number }[], from = "where you stand") {
   // the turns worth telling: at junctions (a zigzag path's bends are told as the path itself)
-  const major = r.turns.filter((t) => t.junction && t.along > 30 && (t.dir !== "straight" || t.onto)).slice(0, 4);
+  // (two at most: Gemini Nano read out every turn it was given, and a two-sentence answer became a paragraph)
+  const major = r.turns.filter((t) => t.junction && t.along > 30 && (t.dir !== "straight" || t.onto)).slice(0, 2);
   const bends = r.turns.filter((t) => !t.junction).length;
   // the longest stretches: "the footpath, 2.2 km", "Zagrebačka ulica, 300 m"
   const kind = (s: Step) => s.name ?? (s.sub === "steps" ? "steps" : s.cls === "path" || s.cls === "track" ? (s.sub === "footway" ? "footway" : "footpath") : "road");
   const ways = new Map<string, number>();
   for (const s of r.steps) ways.set(kind(s), (ways.get(kind(s)) ?? 0) + s.dist);
-  const main = [...ways].filter(([, d]) => d > 60).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([w, d]) => ({ along: w, length: fmtWalkDist(d) }));
+  const main = [...ways].filter(([, d]) => d > 60).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([w, d]) => ({ along: w, length: fmtWalkDist(d) }));
   return {
     from, to: dest,
     distance: fmtWalkDist(r.distance),
@@ -480,8 +481,8 @@ export function routeFacts(r: Route, dest: string, passed: { name: string; along
     turns: major.map((t) => `${t.dir === "straight" ? "carry on" : t.dir}${t.onto ? ` onto ${t.onto}` : ""} after ${fmtWalkDist(t.along)}`),
     main_stretches: main,
     ...(bends >= 6 ? { zigzag_bends: bends } : {}),
-    streets: [...new Set(r.steps.filter((s) => s.name && s.dist > 40).map((s) => s.name!))].slice(0, 5),
-    places_passed: passed.map((p) => p.name).filter((n, i, a) => a.indexOf(n) === i).slice(0, 4),
+    streets: [...new Set(r.steps.filter((s) => s.name && s.dist > 40).map((s) => s.name!))].slice(0, 3),
+    places_passed: passed.map((p) => p.name).filter((n, i, a) => a.indexOf(n) === i).slice(0, 2),
     ...(r.offEnd > 40 ? { last_part_off_path: fmtWalkDist(r.offEnd) } : {}),
   };
 }

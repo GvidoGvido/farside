@@ -11,7 +11,7 @@
 import Pbf from "pbf";
 import { VectorTile } from "@mapbox/vector-tile";
 import { BUILD_KM, decodeTerrarium, lonLatToTile, ofmTemplate, terrainUrl, tileToLonLat } from "../universe/osm-world";
-import { fmtDist, landmarkPriority, type Landmark } from "../universe/landmarks";
+import { fmtDist, landmarkPriority, type Landmark, kindName } from "../universe/landmarks";
 import { compass } from "../engine/sky";
 import { savedAt } from "./offline";
 
@@ -414,7 +414,7 @@ export function createMap(ctx: MapCtx) {
     const acts = document.createElement("div"); acts.className = "m-pop-a";
     const btn = (t: string, primary: boolean, f: () => void) => { const b = document.createElement("button"); b.type = "button"; b.textContent = t; if (primary) b.className = "primary"; b.onclick = f; acts.append(b); };
     if (picked.kind === "lm") {
-      const lm = picked.lm, sub = lm.kind === "landmark" ? lm.sub.replace(/_/g, " ") : KIND[lm.kind];
+      const lm = picked.lm, sub = lm.kind === "landmark" ? kindName(lm.sub) : KIND[lm.kind];
       h.textContent = lm.name;
       sm.textContent = [sub, lm.kind === "peak" && lm.elevation ? `${Math.round(lm.elevation).toLocaleString("en-US")} m` : "", where(lm.lat, lm.lon)].filter(Boolean).join(" · ");
       if (ctx.walk) btn("Walk there", true, () => { picked = null; pop.hidden = true; ctx.walk!(lm.lat, lm.lon, lm.name); });
@@ -578,9 +578,9 @@ export function createMap(ctx: MapCtx) {
         ...L.filter((l) => l.kind === "peak").sort(near).slice(0, 4),
       ]);
       const words = question.toLowerCase().match(/[a-z]{4,}/g) ?? [];
-      for (const l of L.sort(near)) if (pick.size < 36 && words.some((w) => l.sub.toLowerCase().includes(w.replace(/e?s$/, "")) || l.name.toLowerCase().includes(w))) pick.add(l);
+      for (const l of L.sort(near)) if (pick.size < 36 && words.some((w) => `${l.sub} ${kindName(l.sub)}`.toLowerCase().includes(w.replace(/e?s$/, "")) || l.name.toLowerCase().includes(w))) pick.add(l);
       return [...pick].sort(near).map((l) => ({
-        name: l.name, kind: l.kind === "landmark" ? l.sub.replace(/_/g, " ") : l.kind === "place" ? l.sub : "mountain peak",
+        name: l.name, kind: l.kind === "landmark" ? kindName(l.sub) : l.kind === "place" ? l.sub : "mountain peak",
         distance: fmtDist(l.distM), direction: compass(l.bearing),
         ...(l.kind === "peak" && l.elevation ? { height_m: Math.round(l.elevation) } : {}),
       }));

@@ -531,3 +531,6 @@ body.mapping #map-btn { background: var(--solid); color: var(--solid-ink); borde
   .step { gap: 8px; }
   .step .tag { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; font-size: 11px; padding: 2px 8px; }
 }
+
+/* walking: the route and the guidance bar have the screen; no tour hints or suggestions over them */
+body.navigating #chips, body.navigating #guide-note, body.routing #chips { display: none !important; }

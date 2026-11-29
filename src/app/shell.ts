@@ -578,7 +578,7 @@ async function ask(question: string, obs: Obs) {
 
 /** Places the map's own words name ("viewpoint", "castle", "peak"), for answering with no model. */
 const KINDS: [RegExp, RegExp][] = [
-  [/\bview(point)?s?\b|\blookout\b|\bpanorama\b/i, /viewpoint/], [/\bchurch(es)?\b|\bcathedral\b|\bbasilica\b|\bworship\b/i, /place_of_worship|church|cathedral/],
+  [/\bview(point)?s?\b|\blookout\b|\bpanorama\b/i, /viewpoint/], [/\bchurch(es)?\b|\bcathedral\b|\bbasilica\b|\bworship\b/i, /place_of_worship|church|cathedral|christian/],
   [/\bcastles?\b|\bfort(ress)?\b/i, /castle|fort/], [/\bmuseums?\b/i, /museum/], [/\btowers?\b/i, /tower|mast/], [/\bmonuments?\b|\bmemorial\b/i, /monument|memorial/],
   [/\bpeaks?\b|\bmountains?\b|\bsummits?\b|\bhigh\b|\bclimb\b/i, /^peak$/], [/\btowns?\b|\bvillages?\b|\bcit(y|ies)\b/i, /^(city|town|village)$/],
 ];
