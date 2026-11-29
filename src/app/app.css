@@ -26,7 +26,7 @@ button { -webkit-tap-highlight-color: transparent; }
 ::selection { background: rgba(var(--accent-rgb), .35); }
 #scene-container { position: fixed; inset: 0; }
 /* touch screens: a drag on the view looks round and two fingers zoom (the browser must not take them as a page pan) */
-#scene-container canvas { touch-action: none; }
+#scene-container canvas, #annot .a { touch-action: none; }
 
 /* ---------------------------------------------------------------- start screen: a centred hero over the world */
 #intro { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: clamp(24px, 6vw, 72px); padding-bottom: calc(clamp(24px, 5vw, 56px) + var(--safe-b)); pointer-events: none; z-index: 3;
@@ -452,7 +452,7 @@ body.mapping #map-btn { background: var(--solid); color: var(--solid-ink); borde
 }
 /* portrait phones: the object's card is a sheet from the bottom, the ask bar gives way to its own */
 @media (max-width: 899px) and (min-height: 501px) {
-  body.preview.obj-open .dock { display: none !important; }
+  body.preview.obj-open .dock, body.obj-open #toast-note { display: none !important; }
   #obj-panel { left: var(--safe-l); right: var(--safe-r); max-height: min(58vh, calc(var(--vvh) - 24px)); max-height: min(58dvh, calc(var(--vvh) - 24px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
   #obj-panel header { padding: 26px 20px 12px; }
   #obj-panel header::before { content: ''; position: absolute; top: 9px; left: 50%; width: 38px; height: 5px; margin-left: -19px; border-radius: 3px; background: var(--hair-2); }

@@ -291,13 +291,15 @@ export class ParallaxSystem extends createSystem({}) {
   }
   /** Closes the open object (its card was closed in the app). */
   closeObject() { this.closeInspect(); }
-  /** Turns the on-screen view smoothly to a direction in the scene. */
-  turnToDir(dir: THREE.Vector3, dur = 1.2) {
+  /** Turns the on-screen view smoothly to a direction in the scene (`above`: that far above the centre). */
+  turnToDir(dir: THREE.Vector3, dur = 1.2, above = 0) {
     if (!this.getView || this.phone) return false;
     const from = this.getView();
     let yaw = Math.atan2(-dir.x, -dir.z);
     yaw = from.yaw + ((((yaw - from.yaw) % (2 * Math.PI)) + 3 * Math.PI) % (2 * Math.PI) - Math.PI);
-    this.turn = { from, to: { yaw, pitch: THREE.MathUtils.clamp(Math.asin(dir.y), -1.3, 1.45) }, t0: this.t, dur };
+    // `above`: left that far up from the centre (a fraction of half the view's height), clear of a card below it
+    const lift = above ? Math.atan(above * Math.tan(((ctx.world.camera as THREE.PerspectiveCamera).fov * DEG) / 2)) : 0;
+    this.turn = { from, to: { yaw, pitch: THREE.MathUtils.clamp(Math.asin(dir.y) - lift, -1.3, 1.45) }, t0: this.t, dur };
     return true;
   }
   /** Opens the details of a named object (as if it had been clicked when locked on). */
@@ -1927,6 +1929,12 @@ export class ParallaxSystem extends createSystem({}) {
       if (!this.phone && this.epoch.on) { const u = this.epoch.uAt(e.clientX, e.clientY, cam, innerWidth, innerHeight, true); if (u != null) { dialDrag = true; this.epoch.grabbed = true; this.epoch.setU(u); el.style.cursor = 'grabbing'; } }
     });
     el.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); });
+    // a finger that lands on a label (they cover much of a phone's view) still looks round when it moves: the view takes
+    // the touch; a tap there still opens the label (the view's own tap goes to what is under the finger)
+    document.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch' || ctx.world.session || this.phone || !(e.target as HTMLElement).closest?.('#annot')) return;
+      el.dispatchEvent(new PointerEvent('pointerdown', e));
+    });
     el.addEventListener('pointermove', (e) => {
       if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
       // two fingers: in the camera mode they match the overlay's zoom to the camera image; on screen they zoom like the wheel

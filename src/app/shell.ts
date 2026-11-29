@@ -8,6 +8,9 @@ import { dirFor, type Landmark } from "../universe/landmarks";
 import { SOLAR_SYSTEM, compass, position, type SolarSystemBody } from "../engine/sky";
 import { showCard, closeCard, askOnOpen, type Anchor } from "./inspect";
 import { arrive } from "./veil";
+import { cardSheet } from "./mobile";
+/** A card opening as a bottom sheet (a phone): what it is about is turned to the upper part of the view, not under it. */
+const lift = () => (cardSheet() ? 0.5 : 0);
 import { createMap } from "./map";
 import { meansHere, travelRequest } from "./travel-intent";
 import { classify, hourAt, totalCover, trend, type Forecast } from "../engine/weather";
@@ -25,7 +28,7 @@ type Universe = {
   screenMode(): void;
   objectOnScreen(): Anchor | null;
   closeObject(): void;
-  turnToDir(dir: unknown, dur?: number): boolean;
+  turnToDir(dir: unknown, dur?: number, above?: number): boolean;
   heading(): number | null;
   setFov(f: number): void;
   pick(t: AnnotationTarget): void;
@@ -173,7 +176,7 @@ export function initShell(opts: ShellOptions) {
       const u = universe(); if (!u) return;
       closeCard(); u.closeObject(); $("cards").replaceChildren();
       u.pick({ kind: "landmark", lm } as AnnotationTarget);
-      if (mode !== "ar") u.turnToDir(dirFor(lm.bearing, lm.alt));
+      if (mode !== "ar") u.turnToDir(dirFor(lm.bearing, lm.alt), undefined, lift());
     },
     save: () => document.querySelector<HTMLButtonElement>('#tools [data-id="save"]')?.click(),
     // down from the map: looking out again the way you were facing
@@ -319,7 +322,7 @@ export function initShell(opts: ShellOptions) {
     $("cards").replaceChildren(); // one panel on the left at a time
     // planets, stars and the Moon open in the universe (the object swells up beside the panel); everything else is
     // turned to where it really is in the sky, and its facts branch off it there
-    if (t.kind !== "candidate" && u) { u.closeObject(); const d = u.annot.dirOf(t); if (d && mode !== "ar") u.turnToDir(d); }
+    if (t.kind !== "candidate" && u) { u.closeObject(); const d = u.annot.dirOf(t); if (d && mode !== "ar") u.turnToDir(d, undefined, lift()); }
     showCard(t, {
       data: opts.data, tz, guide, landmarks: () => universe()?.landmarks ?? [], now: () => universe()?.clock() ?? new Date(),
       observer: () => ({ lat: obs.lat, lon: obs.lon, elevationM: 0 }),
@@ -335,7 +338,7 @@ export function initShell(opts: ShellOptions) {
         const v = universe(); if (!v) return;
         closeCard(); v.closeObject();
         if (tt.kind === "candidate") setTimeout(() => v.turnTo(tt.cand.name), 50);
-        else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d); }
+        else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d, undefined, lift()); }
       },
       goTo,
       fly: (body) => { const v = universe(); if (!v) return; closeCard(); v.closeObject(); v.setSpace(true); setTimeout(() => v.turnTo(body), 400); },
@@ -358,7 +361,7 @@ export function initShell(opts: ShellOptions) {
         const name = tt.kind === "candidate" ? tt.cand.name : tt.kind === "dso" ? (tt.dso.name || tt.dso.id) : tt.kind === "constellation" ? tt.name : "it";
         if (p.alt < 0) return `${name} is below the horizon now, ${Math.round(-p.alt)}° under the ${compass(p.az)} horizon`;
         if (mode === "ar") return `↗ Turn toward ${compass(p.az)}, ${Math.round(p.alt)}° up`;
-        if (tt.kind === "candidate") v.turnTo(tt.cand.name); else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d); }
+        if (tt.kind === "candidate") v.turnTo(tt.cand.name); else { const d = v.annot.dirOf(tt); if (d) v.turnToDir(d, undefined, lift()); }
         return `Turned to ${name}: ${Math.round(p.alt)}° up in the ${compass(p.az)}`;
       },
     });
@@ -478,7 +481,7 @@ async function ask(question: string, obs: Obs) {
     if (lm) {
       $("cards").replaceChildren(); document.body.classList.remove("asking");
       askOnOpen(question); u0.pick({ kind: "landmark", lm } as AnnotationTarget);
-      if (mode !== "ar") u0.turnToDir(dirFor(lm.bearing, lm.alt));
+      if (mode !== "ar") u0.turnToDir(dirFor(lm.bearing, lm.alt), undefined, lift());
       return;
     }
   }
