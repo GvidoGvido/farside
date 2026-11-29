@@ -81,7 +81,12 @@ export function createNav(ctx: NavCtx) {
   mark.innerHTML = `<div class="nv-pin"><span></span></div><small></small>`;
   const edge = document.createElement("div"); edge.id = "nav-edge"; edge.hidden = true;
   edge.innerHTML = `<svg viewBox="0 0 24 24"><path d="M12 3l7 9h-4.5v9h-5v-9H5z"/></svg>`;
-  document.body.append(sheet, bar, mark, edge);
+  // the route ahead drawn over the 3D view, and the destination where it really is
+  const line = document.createElement("canvas"); line.id = "nav-line";
+  const lg = line.getContext("2d")!;
+  const goal = document.createElement("div"); goal.id = "nav-goal"; goal.hidden = true;
+  goal.innerHTML = `<div class="ng-flag"><svg viewBox="0 0 24 24"><path d="M6 21V4h11l-2 4 2 4H8v9z"/></svg></div><b></b><small></small>`;
+  document.body.append(line, goal, sheet, bar, mark, edge);
   const $s = <T extends HTMLElement>(sel: string, root: HTMLElement = sheet) => root.querySelector<T>(sel)!;
   /** Just under the app bar (and the map's own top row), however many rows they wrap to on a narrow screen. */
   function placeTop(el: HTMLElement) {
@@ -292,12 +297,80 @@ export function createNav(ctx: NavCtx) {
     $s(".nv-lt", bar).textContent = fmtWalkTime(r.time * (r.distance ? left / r.distance : 0));
     $s(".nv-simb", bar).textContent = sim ? "❚❚" : "▶";
   }
+  /** The view's direction to a point of the route (its ground, a little above it), on screen. */
+  function toScreen(P: NonNullable<ReturnType<typeof px>>, e: { x: number; z: number }, x: number, z: number, h: number | null, lift: number) {
+    const eyeY = bd()?.terrain?.eyeY ?? null;
+    const dy = h !== null && eyeY !== null ? h + lift - eyeY : -30;
+    const dx = x - e.x, dz = z - e.z, L = Math.hypot(dx, dy, dz) || 1;
+    const s = P.screenOfLocal({ x: dx / L, y: dy / L, z: dz / L });
+    return s ? { ...s, dist: Math.hypot(dx, dz) } : null;
+  }
+  let lineDrawn = false;
+  function clearLine() { if (lineDrawn) { lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, line.width, line.height); lineDrawn = false; } }
+  /**
+   * The rest of the walk as a line laid on the ground, from where you are to the destination: wide and bright close by,
+   * thinner and fainter far off, with a chevron every few dozen metres pointing the way. (Drawn over the 3D view, it
+   * isn't hidden behind buildings or hills: faint where far, so it reads as the way to go, not a wall.)
+   */
+  function drawLine(r: Route, e: { x: number; z: number }, P: NonNullable<ReturnType<typeof px>>) {
+    const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+    if (line.width !== Math.round(W * dpr) || line.height !== Math.round(H * dpr)) { line.width = Math.round(W * dpr); line.height = Math.round(H * dpr); }
+    lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, line.width, line.height); lg.setTransform(dpr, 0, 0, dpr, 0, 0);
+    lineDrawn = true;
+    const tr = bd()?.terrain, end = r.cum[r.cum.length - 1];
+    // the route ahead, a point every 6 m near you and every 15 m further on (as far as 2 km)
+    const pts: { x: number; y: number; dist: number; behind: boolean; a: number }[] = [];
+    for (let a = along; a <= Math.min(end, along + 2000); a += a - along < 300 ? 6 : 15) {
+      const p = pointAlong(r.pts, r.cum, a);
+      const i = Math.max(0, r.cum.findIndex((c) => c >= a));
+      const h = r.h[i] ?? tr?.heightAt(p.x, p.z) ?? null;
+      const s = toScreen(P, e, p.x, p.z, h, 1.5); if (!s) continue;
+      pts.push({ x: s.x, y: s.y, dist: s.dist, behind: s.behind, a });
+    }
+    { const p = r.pts[r.pts.length - 1], h = r.h[r.h.length - 1] ?? tr?.heightAt(p.x, p.z) ?? null; const s = toScreen(P, e, p.x, p.z, h, 1.5); if (s) pts.push({ x: s.x, y: s.y, dist: s.dist, behind: s.behind, a: end }); }
+    lg.lineCap = "round"; lg.lineJoin = "round";
+    for (const pass of [0, 1]) {
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        if (a.behind || b.behind || a.dist < 4) continue;
+        if (Math.abs(a.x - b.x) > W || Math.abs(a.y - b.y) > H) continue; // a jump across the view: not a segment to draw
+        // (slim: seen from above the path, the stretch at your feet was a wide band across the view)
+        const d = (a.dist + b.dist) / 2, k = Math.max(0.25, Math.min(0.9, 260 / Math.max(d, 1)));
+        const w = Math.max(2, Math.min(7, 700 / Math.max(d, 1)));
+        lg.beginPath(); lg.moveTo(a.x, a.y); lg.lineTo(b.x, b.y);
+        if (pass === 0) { lg.strokeStyle = `rgba(10, 20, 45, ${0.35 * k})`; lg.lineWidth = w + 3; }
+        else { lg.strokeStyle = `rgba(150, 190, 255, ${k})`; lg.lineWidth = w; }
+        lg.stroke();
+      }
+    }
+    // chevrons along it, pointing the way
+    lg.fillStyle = "rgba(255,255,255,0.9)";
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      if (a.behind || b.behind || b.dist > 400 || a.dist < 8) continue;
+      if (Math.floor(a.a / 40) === Math.floor(b.a / 40)) continue;
+      const ang = Math.atan2(b.y - a.y, b.x - a.x), sz = Math.max(2.5, Math.min(6, 500 / Math.max(b.dist, 1)));
+      lg.save(); lg.translate(b.x, b.y); lg.rotate(ang);
+      lg.beginPath(); lg.moveTo(sz, 0); lg.lineTo(-sz * 0.7, -sz * 0.8); lg.lineTo(-sz * 0.2, 0); lg.lineTo(-sz * 0.7, sz * 0.8); lg.closePath(); lg.fill();
+      lg.restore();
+    }
+    // the destination: a flag where it is, with its name and how far is left
+    const last = pts[pts.length - 1], M = 30;
+    const show = !!last && !last.behind && last.x > M && last.x < W - M && last.y > M && last.y < H - M;
+    goal.hidden = !show;
+    if (show && plan) {
+      goal.style.transform = `translate(${Math.round(last.x)}px, ${Math.round(last.y)}px)`;
+      $s("b", goal).textContent = plan.dest.name;
+      $s("small", goal).textContent = fmtWalkDist(Math.max(0, end - along));
+    }
+  }
   /** Each frame: the arrow turned to the way ahead, the marker on the next turn where it really is. */
   function frame() {
     requestAnimationFrame(frame);
-    if (!active || !plan || document.body.classList.contains("mapping")) { mark.hidden = true; edge.hidden = true; return; }
+    if (!active || !plan || document.body.classList.contains("mapping")) { mark.hidden = true; edge.hidden = true; goal.hidden = true; clearLine(); return; }
     const r = plan.route, e = bd()?.eyePos, P = px();
     if (!e || !P) return;
+    drawLine(r, e, P);
     const cur = pointAlong(r.pts, r.cum, along), ahead = pointAlong(r.pts, r.cum, along + 20);
     const h = P.heading() ?? 0;
     $s(".nv-arrow", bar).style.transform = `rotate(${(bearingOf(cur, ahead) - h + 540) % 360 - 180}deg)`;

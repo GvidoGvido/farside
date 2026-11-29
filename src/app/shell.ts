@@ -2,6 +2,7 @@
 // answer card that shows the real stages (understood → computed → answered) and moves the universe to the answer.
 import { ai } from "../firebase";
 import { createGuide, nanoAvailability, type Source } from "../ai/guide";
+import { pick, problems, standing, superlativeIn, unsupportedNumbers, type Place } from "../ai/verify";
 import type { Facts } from "../engine/facts";
 import type { Action } from "../ai/action";
 import { dirFor, type Landmark } from "../universe/landmarks";
@@ -153,8 +154,10 @@ function homeBtn() {
     b.onclick = () => { if (home) { const h = home; home = null; landAt(h.lat, h.lon, h.label).then(() => { home = null; homeBtn(); }); } };
     document.querySelector("#appbar .where")?.after(b); // beside where you are, clear of the mode switch
   }
+  // (a town guessed from your internet connection isn't named: it may not be where you are, and it shouldn't be on screen)
+  const guessed = /\((?:approx|from your (?:network|timezone))/i.test(home!.label);
   const nm = home!.label.replace(/\s*\(.*\)$/, "").split(",")[0].trim();
-  b.textContent = /^-?\d/.test(nm) ? "← Back home" : `← Back to ${nm}`;
+  b.textContent = guessed ? "← Back to start" : /^-?\d/.test(nm) ? "← Back home" : `← Back to ${nm}`;
 }
 
 export function initShell(opts: ShellOptions) {
@@ -598,9 +601,52 @@ async function askMap(question: string, goWords = false) {
   // the superlatives worked out here: a small model reading 30 heights picks the wrong one
   const peaks = places.filter((p) => p.height_m), byH = peaks.slice().sort((a, b) => (b.height_m ?? 0) - (a.height_m ?? 0));
   const summary = peaks.length ? { highest_peak_on_map: `${byH[0].name} (${byH[0].height_m} m)`, nearest_peak: peaks[0].name, nearest_place: places[0]?.name } : { nearest_place: places[0]?.name };
-  const r = await guide.aboutMap(question, { here, ...summary, places_around: places }, (soFar) => {
-    c.answer.textContent = soFar; const k = document.createElement("span"); k.className = "caret"; c.answer.append(k);
-  });
+  // the nearest of each kind (the list comes nearest first), so "the nearest viewpoint" is read off, not worked out
+  const nearestOfKind: Record<string, string> = {};
+  for (const p of places) if (!(p.kind in nearestOfKind)) nearestOfKind[p.kind] = `${p.name} (${p.distance} ${p.direction})`;
+  const furthestOfKind: Record<string, string> = {};
+  for (const p of places) furthestOfKind[p.kind] = `${p.name} (${p.distance} ${p.direction})`;
+  const facts = { here, ...summary, nearest_of_each_kind: nearestOfKind, furthest_of_each_kind: furthestOfKind, places_around: places };
+  // the same places as numbers, to hold the answer to them
+  const P: Place[] = places.map((p) => ({ name: p.name, kind: p.kind, distM: L.find((x) => x.name === p.name)?.distM ?? Infinity, heightM: p.height_m }));
+  const esc = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), word = (n: string) => `(?<![\\p{L}\\p{N}])${esc(n)}(?![\\p{L}\\p{N}])`;
+  const firstIn = (t: string) => places.map((p) => ({ n: p.name, at: t.search(new RegExp(word(p.name), "iu")) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at || b.n.length - a.n.length)[0]?.n;
+  const onText = (soFar: string) => { c.answer.textContent = soFar; const k = document.createElement("span"); k.className = "caret"; c.answer.append(k); };
+  let r = await guide.aboutMap(question, facts, onText);
+  // held to the facts: a number that isn't in them, or "the furthest" said of the nearest, goes back once with the
+  // correction; if it's still wrong, the guide says the true answer itself (in the question's language)
+  let checked = "";
+  if (r.reply) {
+    const first = r.reply;
+    // the kind the question asks for (the model reads it in any language), held to too: a peak is not a viewpoint
+    const kinds = new Set(P.map((p) => p.kind)), askedKind = kinds.has(first.kind) ? first.kind : undefined;
+    const check = (t: string) => {
+      const named = firstIn(t), out = problems(t, facts, named, P), np = P.find((p) => p.name === named);
+      if (askedKind && np && np.kind !== askedKind) out.push(`${np.name} is a ${np.kind}, not a ${askedKind}; the nearest ${askedKind} is ${pick("near", askedKind, P)?.name}`);
+      return out;
+    };
+    const bad = check(first.answer);
+    if (bad.length) {
+      c.set("answer", "active", "Checking it against the map");
+      const r2 = await guide.aboutMap(`${question}\n(Correct your answer: ${bad.join(" ")})`, facts, onText);
+      if (r2.reply && !check(r2.reply.answer).length) { r = { ...r2, reply: { ...r2.reply, go: r2.reply.go || first.go } }; checked = " · corrected"; }
+      else {
+        // the place it chose stays, said truthfully ("the nearest", not "the furthest"); only a question that itself asks
+        // for the nearest / furthest / highest gets the true one instead
+        const named = P.find((p) => p.name === (firstIn(first.answer) ?? first.places[0]));
+        const chose = askedKind && (!named || named.kind !== askedKind) ? pick("near", askedKind, P) ?? named : named;
+        const asked = superlativeIn(question);
+        const right = chose ? (asked ? pick(asked, askedKind ?? chose.kind, P) ?? chose : chose) : null;
+        const pl = right ? places.find((p) => p.name === right.name) : undefined;
+        if (pl && right) {
+          const st = standing(right, P), what = st === "far" ? `the furthest ${pl.kind}` : st === "high" ? `the highest ${pl.kind}` : st === "near" ? `the nearest ${pl.kind}` : `a ${pl.kind}`;
+          const said = await guide.say(question, `${pl.name} is ${what}, ${pl.distance} to the ${pl.direction}.`);
+          r = { ...r, reply: { ...first, answer: said, places: [pl.name] } }; checked = " · from the map";
+        }
+      }
+      (window as unknown as { __mapCheck?: unknown }).__mapCheck = { bad, first: first.answer, final: r.reply?.answer };
+    }
+  }
   let text = r.reply?.answer ?? null, wantsGo = r.reply?.go ?? false;
   if (!text) {
     // no model: the nearest place of the kind asked about
@@ -611,7 +657,6 @@ async function askMap(question: string, goWords = false) {
   }
   // the places it named, in the order it named them (and any it listed, if they're on the map)
   // (whole words only: "Sion" is not in "Suspension")
-  const esc = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), word = (n: string) => `(?<![\\p{L}\\p{N}])${esc(n)}(?![\\p{L}\\p{N}])`;
   const listed = new Set((r.reply?.places ?? []).map((p) => p.toLowerCase()));
   const named = places.map((p) => ({ n: p.name, at: text!.search(new RegExp(word(p.name), "iu")) })).filter((x) => x.at >= 0 || listed.has(x.n.toLowerCase())).sort((a, b) => (a.at < 0 ? 1e9 : a.at) - (b.at < 0 ? 1e9 : b.at)).map((x) => x.n)
     .filter((n, i, a) => !a.some((m, j) => j !== i && m.length > n.length && m.includes(n)));
@@ -624,7 +669,7 @@ async function askMap(question: string, goWords = false) {
   { let i = 0; const re = named.length ? new RegExp(named.map(word).join("|"), "giu") : null;
     for (const m of re ? text.matchAll(re) : []) { c.answer.append(text.slice(i, m.index)); const b = document.createElement("button"); b.type = "button"; b.className = "ref"; b.textContent = m[0]; const n = named.find((x) => x.toLowerCase() === m[0].toLowerCase())!; b.onclick = () => map?.mark([n]); c.answer.append(b); i = m.index! + m[0].length; }
     c.answer.append(text.slice(i)); }
-  c.set("answer", "done", "Answer", { text: `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t0)}`, cls: r.step.source });
+  c.set("answer", "done", "Answer", { text: `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t0)}${checked}`, cls: r.step.source });
   const found = dest ? [] : map.mark(named);
   if (found.length) {
     c.actions.hidden = false;
@@ -670,10 +715,25 @@ async function walkTo(to: { lat: number; lon: number; name: string }, question: 
   const tag = document.createElement("span"); tag.className = "tag";
   const text = document.createElement("span"); box.append(text);
   const t1 = performance.now();
-  const r = await guide.explainRoute(question, plan.facts, (soFar) => { text.textContent = soFar; }, undefined, said);
-  const words = r.text ?? routeTemplate(plan.facts);
+  const onWords = (soFar: string) => { text.textContent = soFar; };
+  let r = await guide.explainRoute(question, plan.facts, onWords, undefined, said);
+  // held to the route: every number in it must be one the route facts (or the guide's earlier, checked answer) give;
+  // otherwise once more with the correction, then the route's own description, said in the question's language
+  let words = r.text, checked = "";
+  if (words) {
+    const known = { facts: plan.facts, said };
+    const bad = unsupportedNumbers(words, known);
+    if (bad.length) {
+      text.textContent = "Checking it against the route…";
+      const r2 = await guide.explainRoute(`${question}\n(Use only numbers written in the route facts; these are not in them: ${bad.join(", ")})`, plan.facts, onWords, undefined, said);
+      if (r2.text && !unsupportedNumbers(r2.text, known).length) { r = r2; words = r2.text; checked = " · corrected"; }
+      else { words = await guide.say(question, routeTemplate(plan.facts)); checked = " · from the route"; }
+      (window as unknown as { __routeCheck?: unknown }).__routeCheck = { bad, first: r.text, final: words };
+    }
+  }
+  words ??= routeTemplate(plan.facts);
   text.textContent = words;
-  tag.textContent = `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t1)}`; tag.classList.add(r.step.source); box.append(" ", tag);
+  tag.textContent = `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t1)}${checked}`; tag.classList.add(r.step.source); box.append(" ", tag);
   if (own) c.set("answer", "done", "The walk", { text: `${SOURCE_LABEL[r.step.source]} · ${fmtMs(performance.now() - t1)}`, cls: r.step.source });
   nav.refit();
   (window as unknown as { __walk?: unknown }).__walk = { ok: true, facts: plan.facts, text: words, source: r.step.source, ms: r.step.ms, error: r.step.error };
