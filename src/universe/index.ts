@@ -11,7 +11,7 @@ import { isPhone, startPhoneAR } from './phone.js';
 import { initShell } from '../app/shell.js';
 import { initMobile } from '../app/mobile.js';
 import { setInputMode } from './wording.js';
-import { keepHome, lastSaved, registerOffline, wireSaveButton } from '../app/offline.js';
+import { keepHome, lastSaved, registerOffline, wireOfflinePill, wireSaveButton } from '../app/offline.js';
 
 // Timezone → approximate observer, used when GPS is declined or unavailable.
 const TZ: Record<string, [number, number, string]> = {
@@ -198,4 +198,6 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
     px.pressDock(b.dataset.id!);
   }));
   if (saveBtn) { const refresh = wireSaveButton(saveBtn, () => ctxObs); document.getElementById('layers-btn')?.addEventListener('click', refresh); }
+  const offBtn = document.querySelector<HTMLButtonElement>('#off-btn');
+  if (offBtn) wireOfflinePill(offBtn, () => ctxObs);
 })().catch((e) => { console.error(e); fail(e?.message || String(e)); });

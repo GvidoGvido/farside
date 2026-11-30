@@ -106,37 +106,91 @@ export function registerOffline() {
   addEventListener("load", () => { navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((e) => console.warn("[farside] offline support unavailable:", e)); });
 }
 
-/** The "Save this place" button in Layers: shows whether the current place is saved, saves it, or removes it. */
+// ---------------------------------------------------------------- the save, and the two places it shows
+// The Layers button and the "Offline" pill in the top bar save the same way and show the same state: one save at a time,
+// with its progress, and a note when it's done, so it's plain that the place now works with no signal.
+let saving: { pct: number } | null = null;
+const changed = () => dispatchEvent(new CustomEvent("farside:offline"));
+const cleanLabel = (l: string) => l.replace(/\s*\((GPS|from your timezone|approx\., from your network|saved, offline)\)$/, "");
+
+let noteTimer = 0;
+/** A short note under the mode switch (the same place the guide's own toasts show). */
+export function notify(text: string, sub = "", ms = 6000) {
+  let el = document.getElementById("toast-note");
+  if (!el) { el = document.createElement("div"); el.id = "toast-note"; el.setAttribute("aria-live", "polite"); el.innerHTML = "<b></b><span></span>"; document.body.append(el); }
+  el.querySelector("b")!.textContent = text; el.querySelector("span")!.textContent = sub;
+  el.classList.add("on"); clearTimeout(noteTimer);
+  noteTimer = window.setTimeout(() => el!.classList.remove("on"), ms);
+}
+
+/** Saves the place for offline use, with the progress shown wherever it's asked for. */
+export async function saveHere(here: { lat: number; lon: number; label: string }, auto = false): Promise<SavedPlace | null> {
+  if (saving) return null;
+  if (!navigator.onLine) { if (!auto) notify("Needs a connection to save", "Save a place while you have signal; it then works with none."); return null; }
+  saving = { pct: 0 }; changed();
+  try {
+    const p = await savePlace(here.lat, here.lon, cleanLabel(here.label), (q) => { if (saving) { saving.pct = Math.round((q.done / q.total) * 100); changed(); } });
+    saving = null; changed();
+    if (auto) notify(`Your area is saved for offline use`, `Farside works around ${p.label} with no signal · ${fmtMB(p.bytes)}`);
+    else notify(`Saved for offline: ${p.label}`, `The ground, streets, names, routes and a week of weather now work here with no signal · ${fmtMB(p.bytes)}`);
+    return p;
+  } catch (e) {
+    saving = null; changed();
+    if (!auto) notify("Couldn't save this place", (e as Error).message);
+    throw e;
+  }
+}
+
+/** The "Save for offline" button in Layers: shows whether the current place is saved, saves it, or removes it. */
 export function wireSaveButton(b: HTMLButtonElement, place: () => { lat: number; lon: number; label: string }) {
   const small = b.querySelector("small")!, title = b.querySelector("span")!;
-  let busy = false;
   const show = () => {
-    if (busy) return;
+    if (saving) { title.textContent = "Saving…"; small.textContent = `${saving.pct}%`; return; }
     const { lat, lon } = place(), s = savedAt(lat, lon);
     b.classList.toggle("on", !!s);
-    title.textContent = s ? "Saved for offline" : "Save this place";
-    small.textContent = s ? `${fmtMB(s.bytes)} · ${new Date(s.savedAt).toLocaleDateString()} · tap to remove` : navigator.onLine ? "works with no signal after" : "needs a connection to save";
+    title.textContent = s ? "Saved for offline" : "Save for offline";
+    small.textContent = s ? `${fmtMB(s.bytes)} · ${new Date(s.savedAt).toLocaleDateString()} · tap to remove` : navigator.onLine ? "this place then works with no signal" : "needs a connection to save";
   };
   b.onclick = async () => {
-    if (busy) return;
+    if (saving) return;
     const here = place(), s = savedAt(here.lat, here.lon);
-    if (s) { if (confirm(`Remove the offline data for ${s.label}?`)) { await removePlace(s.id); show(); } return; }
-    if (!navigator.onLine) { small.textContent = "needs a connection to save"; return; }
-    busy = true; title.textContent = "Saving…";
-    try {
-      await savePlace(here.lat, here.lon, here.label.replace(/\s*\((GPS|from your timezone|approx\., from your network)\)$/, ""), (p) => { small.textContent = `${Math.round((p.done / p.total) * 100)}% · ${fmtMB(p.bytes)}`; });
-      busy = false; show();
-    } catch (e) { busy = false; title.textContent = "Save this place"; small.textContent = (e as Error).message; }
+    if (s) { if (confirm(`Remove the offline data for ${s.label}?`)) { await removePlace(s.id); changed(); } return; }
+    await saveHere(here).catch(() => {});
   };
   show();
-  addEventListener("online", show); addEventListener("offline", show);
+  addEventListener("farside:offline", show); addEventListener("online", show); addEventListener("offline", show);
+  return show;
+}
+
+/**
+ * The pill in the top bar: "Save offline" until the place is saved, then "Offline ready". Always in sight, so the
+ * offline side of Farside isn't hidden in a menu.
+ */
+export function wireOfflinePill(b: HTMLButtonElement, place: () => { lat: number; lon: number; label: string }) {
+  const t = b.querySelector<HTMLElement>(".off-t")!;
+  const show = () => {
+    const { lat, lon } = place(), s = savedAt(lat, lon);
+    b.classList.toggle("device", !!s); b.classList.toggle("busy", !!saving);
+    if (saving) { t.textContent = `Saving offline ${saving.pct}%`; b.title = "Saving this place for use with no signal"; return; }
+    if (s) { t.textContent = navigator.onLine ? "Offline ready" : "Offline · saved"; b.title = `${s.label} is saved for offline use (${fmtMB(s.bytes)})`; }
+    else { t.textContent = navigator.onLine ? "Save offline" : "Offline · not saved"; b.title = "Save this place: the ground, streets, names, routes and weather then work with no signal"; }
+  };
+  b.onclick = async () => {
+    if (saving) return;
+    const here = place(), s = savedAt(here.lat, here.lon);
+    if (s) { notify(`Saved for offline: ${s.label}`, `Works here with no signal · ${fmtMB(s.bytes)} · saved ${new Date(s.savedAt).toLocaleDateString()} · remove it in Layers`); return; }
+    await saveHere(here).catch(() => {});
+  };
+  show();
+  addEventListener("farside:offline", show); addEventListener("online", show); addEventListener("offline", show);
+  setInterval(show, 4000); // (the place changes when you travel)
   return show;
 }
 
 /**
  * Your own area, kept for offline use without asking (about 10 MB, once): out of signal, in the mountains, Farside still
  * opens on your surroundings rather than an empty plain. Only on a connection that isn't metered or slow, and only where
- * nothing is saved yet.
+ * nothing is saved yet. A note says when it's done.
  */
 export function keepHome(here: { lat: number; lon: number; label: string; source?: string }) {
   if (!navigator.onLine || !import.meta.env.PROD || here.source === "travel") return;
@@ -145,8 +199,6 @@ export function keepHome(here: { lat: number; lon: number; label: string; source
   if (savedAt(here.lat, here.lon)) return;
   setTimeout(() => {
     if (!navigator.onLine || savedAt(here.lat, here.lon)) return;
-    savePlace(here.lat, here.lon, here.label.replace(/\s*\(.*\)$/, "")).then(
-      (p) => console.info(`[farside] your area is kept for offline use (${(p.bytes / 1e6).toFixed(0)} MB)`),
-      (e) => console.info("[farside] couldn't keep your area for offline use:", e?.message ?? e));
+    saveHere(here, true).catch((e) => console.info("[farside] couldn't keep your area for offline use:", e?.message ?? e));
   }, 30000); // after you have arrived and the view has loaded
 }
