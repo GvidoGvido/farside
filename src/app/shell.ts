@@ -659,7 +659,20 @@ async function askMap(question: string, goWords = false) {
   }
   let text = r.reply?.answer ?? null, wantsGo = r.reply?.go ?? false;
   if (!text) {
-    // no model: the nearest place of the kind asked about
+    // no model: a place the question names ("route to the Pantheon"), else the nearest place of the kind asked about
+    // (typed apostrophes are straight, the map's are curly: Castel Sant’Angelo)
+    const flat = (t: string) => t.replace(/[’‘`´ʼ]/g, "'"), q = flat(question), has = (n: string) => new RegExp(word(flat(n)), "iu").test(q);
+    let np = places.filter((p) => has(p.name)).sort((a, b) => b.name.length - a.name.length)[0];
+    if (!np) { // every named place around, not only the ones listed: the longest name the question contains
+      const l = L.filter((x) => x.distM > 60 && has(x.name)).sort((a, b) => b.name.length - a.name.length)[0];
+      if (l) { np = { name: l.name, kind: l.kind, distance: fmtDist(l.distM), direction: compass(l.bearing) } as typeof places[number]; places.push(np); }
+    }
+    if (np) {
+      wantsGo = goWords || /\b(?:route|directions?|walk|way|navigate|get to|weg|route|ruta|camino|itin[ée]raire|chemin)\b|ルート|道/iu.test(question);
+      text = `${np.name} is ${np.distance} to the ${np.direction}.`;
+    }
+  }
+  if (!text) {
     const k = KINDS.find(([q]) => q.test(question));
     const hit = k ? L.filter((l) => k[1].test(l.kind === "peak" ? "peak" : l.sub)).sort((a, b) => a.distM - b.distM)[0] : undefined;
     wantsGo = !!hit && goWords;
