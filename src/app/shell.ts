@@ -45,7 +45,7 @@ type Universe = {
   };
 };
 type Obs = { lat: number; lon: number; label: string };
-export type ShellOptions = { obs: Obs; phone: boolean; startAR: () => Promise<boolean>; data: Data };
+export type ShellOptions = { obs: Obs; phone: boolean; startAR: () => Promise<boolean>; stopAR: () => void; data: Data };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const universe = () => (window as unknown as { __px?: Universe }).__px;
@@ -226,7 +226,7 @@ export function initShell(opts: ShellOptions) {
     if (m === "ar") {
       if (!(await opts.startAR())) return;
       document.body.classList.add("ar");
-    }
+    } else if (mode === "ar") { opts.stopAR(); document.body.classList.remove("ar"); }
     map?.hide();
     universe()?.setSpace(m === "space");
     mode = m;

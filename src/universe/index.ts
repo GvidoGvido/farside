@@ -7,7 +7,7 @@ import { fontsReady } from './text.js';
 import { ParallaxSystem, setContext } from './app.js';
 import { sfx } from './sfx.js';
 import type { Observer } from './astro.js';
-import { isPhone, startPhoneAR } from './phone.js';
+import { isPhone, startPhoneAR, stopPhoneAR } from './phone.js';
 import { initShell } from '../app/shell.js';
 import { initMobile } from '../app/mobile.js';
 import { setInputMode } from './wording.js';
@@ -152,6 +152,10 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
     world.scene.background = null; world.renderer.setClearColor(0x000000, 0); setRd(+rd.value);
     arOn = true; return true;
   };
+  const stopAR = () => {
+    if (!arOn) return; arOn = false; stopPhoneAR();
+    (window as unknown as { __px?: { leavePhone(): void } }).__px?.leavePhone();
+  };
   let shellReady = false;
   const tIntro = $('travel-intro') as HTMLButtonElement;
   const open = async (ar: boolean) => {
@@ -167,7 +171,7 @@ window.addEventListener('unhandledrejection', (e) => { const r = (e as PromiseRe
     if (!ar) await arrive('Building your surroundings', `${obs.label.replace(/\s*\(.*\)$/, '')} in 3D, with the sky and clouds over it`);
     document.body.classList.add('preview');
     if (ar) document.body.classList.add('ar');
-    if (!shellReady) { shellReady = true; initShell({ obs, phone, startAR, data }); keepHome({ ...obs }); }
+    if (!shellReady) { shellReady = true; initShell({ obs, phone, startAR, stopAR, data }); keepHome({ ...obs }); }
   };
   enter.textContent = phone ? 'Explore with camera' : 'Explore here';
   // Travel: straight in, with the destinations open (on a phone, on screen rather than over the camera)

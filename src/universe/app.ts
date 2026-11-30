@@ -336,7 +336,8 @@ export class ParallaxSystem extends createSystem({}) {
       getForecast(lat, lon, { fallback: () => savedForecastNear(lat, lon) }).then((f) => { if (`${ctx.obs.lat.toFixed(2)},${ctx.obs.lon.toFixed(2)}` === pos) this.useForecast(f); });
     }
     const show = this.wxOn && !!this.wx.forecast && this.unfold < 0.3 && this.epoch.years === 0;
-    this.wx.mesh.visible = show;
+    // (over a phone's camera the real clouds are in the picture: painted ones would only cover them; the label stays)
+    this.wx.mesh.visible = show && !this.phone;
     if (!show) return;
     const d = this.now();
     if (t - this.wxT > (this.lapse ? 0.2 : 10)) { this.wxT = t; this.wx.setTime(d); this.labelClouds(this.wx.forecast!, d); this.bdWeather(d); }
@@ -505,6 +506,12 @@ export class ParallaxSystem extends createSystem({}) {
     this.phone = true;
     if (absolute) { this.yaw = 0; this.aligned = true; this.phase = 'explore'; this.say(''); this.flash('Aligned by compass · tap anything you see'); }
     else this.startAlign();
+  }
+  /** Out of the camera view, back to the view on the screen (drag to look, the ground drawn again). */
+  leavePhone() {
+    if (!this.phone) return;
+    this.phone = false; this.photoWas = !this.photoWas; // (the background is set again on the next frame)
+    this.aligned = true; this.phase = 'explore'; this.say('');
   }
   setFov(f: number) { const cam = ctx.world.camera; cam.fov = f; cam.updateProjectionMatrix(); }
 

@@ -65,6 +65,10 @@ export const nudgeNorth = (deg: number) => api?.nudge(deg);
 /** Two-finger pinch: match the overlay's zoom to your camera's (saved). */
 export const zoomOverlay = (k: number) => api?.zoom(k);
 
+let stopper: (() => void) | null = null;
+/** Leaves the camera view: the camera off, the sensors no longer steer the view, the field of view as it was. */
+export function stopPhoneAR() { stopper?.(); stopper = null; }
+
 /** Starts camera + orientation. Returns false if the user/device refuses. */
 export async function startPhoneAR(camera: THREE.PerspectiveCamera, onHeading: (absolute: boolean) => void): Promise<{ ok: boolean; why?: string }> {
   // iOS needs an explicit grant; newer Chrome has the same call but may answer 'denied' without asking while sensors still work
@@ -74,6 +78,7 @@ export async function startPhoneAR(camera: THREE.PerspectiveCamera, onHeading: (
     let ok = false; try { ok = (await DOE.requestPermission()) === 'granted'; } catch { ok = false; }
     if (!ok && ios) return { ok: false, why: 'Motion access is needed: allow it and tap again.' };
   }
+  let live = true; const fov0 = camera.fov, off: (() => void)[] = [];
   // camera feed
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 } }, audio: false });
@@ -81,6 +86,7 @@ export async function startPhoneAR(camera: THREE.PerspectiveCamera, onHeading: (
     v.id = 'phone-cam'; v.playsInline = true; v.muted = true; v.autoplay = true; v.srcObject = stream;
     v.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;object-fit:cover;z-index:-1;background:#000';
     document.body.prepend(v); await v.play().catch(() => {});
+    off.push(() => { stream.getTracks().forEach((t) => t.stop()); v.remove(); });
   } catch { /* no camera: still works as a sensor-driven sky */ }
 
   let told = false, toldAbs = false;
@@ -96,11 +102,11 @@ export async function startPhoneAR(camera: THREE.PerspectiveCamera, onHeading: (
       const s = new W.RelativeOrientationSensor({ frequency: 60, referenceFrame: 'screen' });
       s.addEventListener('reading', () => { const q = s.quaternion; if (!q) return; if (!sensorRel) north.reset(); qRel.set(q[0], q[1], q[2], q[3]); haveRel = true; sensorRel = true; });
       s.addEventListener('error', () => { sensorRel = false; });
-      s.start();
+      s.start(); off.push(() => s.stop());
       if (W.AbsoluteOrientationSensor) {
         const a = new W.AbsoluteOrientationSensor({ frequency: 30, referenceFrame: 'screen' });
         a.addEventListener('reading', () => { const q = a.quaternion; if (!q || !sensorRel) return; qAbs.set(q[0], q[1], q[2], q[3]); north.sample(yawBetween(qAbs, qRel)); });
-        a.start();
+        a.start(); off.push(() => a.stop());
       }
     }
   } catch { sensorRel = false; }
@@ -108,7 +114,7 @@ export async function startPhoneAR(camera: THREE.PerspectiveCamera, onHeading: (
   // 2 · fallback: DeviceOrientation events (iOS, other browsers); also feeds the compass on Android
   const qEv = new THREE.Quaternion(), qEvAbs = new THREE.Quaternion();
   let gotRelEvent = false, lastAbs: { a: number; b: number; g: number } | null = null;
-  window.addEventListener('deviceorientation', ((e: DeviceOrientationEvent & { webkitCompassHeading?: number; webkitCompassAccuracy?: number }) => {
+  const onOri = ((e: DeviceOrientationEvent & { webkitCompassHeading?: number; webkitCompassAccuracy?: number }) => {
     if (e.alpha == null || sensorRel) return;
     if (e.absolute && gotRelEvent) return;
     if (!e.absolute && !gotRelEvent) north.reset();
@@ -117,19 +123,22 @@ export async function startPhoneAR(camera: THREE.PerspectiveCamera, onHeading: (
     if (typeof e.webkitCompassHeading === 'number' && e.webkitCompassAccuracy !== -1) north.sample(wrap((360 - e.webkitCompassHeading) - e.alpha));
     else if (lastAbs) north.sample(yawBetween(fromAngles(lastAbs.a, lastAbs.b, lastAbs.g, qEvAbs), qEv));
     else if (e.absolute) north.force(0);
-  }) as EventListener);
-  window.addEventListener('deviceorientationabsolute', ((e: DeviceOrientationEvent) => {
+  }) as EventListener;
+  window.addEventListener('deviceorientation', onOri);
+  const onAbs = ((e: DeviceOrientationEvent) => {
     if (e.alpha == null) return;
     lastAbs = { a: e.alpha, b: e.beta ?? 90, g: e.gamma ?? 0 };
     if (sensorRel && !W.AbsoluteOrientationSensor) north.sample(yawBetween(fromAngles(lastAbs.a, lastAbs.b, lastAbs.g, qEvAbs), qRel));
     if (!gotRelEvent && !sensorRel) { fromAngles(lastAbs.a, lastAbs.b, lastAbs.g, qRel); haveRel = true; north.sample(0); } // only the compass stream exists (so far)
-  }) as EventListener);
-  setTimeout(() => { if (!told) { told = true; onHeading(false); } }, 4000);
+  }) as EventListener;
+  window.addEventListener('deviceorientationabsolute', onAbs);
+  off.push(() => { removeEventListener('deviceorientation', onOri); removeEventListener('deviceorientationabsolute', onAbs); });
+  setTimeout(() => { if (!told && live) { told = true; onHeading(false); } }, 4000);
 
   // phone rear cameras are ~63° vertical in portrait; the user can fine-tune it with two fingers (remembered)
   let fovK = 1; try { fovK = +(localStorage.getItem('px-fov') || 1) || 1; } catch { /* storage blocked */ }
   const fit = () => { const portrait = innerHeight > innerWidth; camera.fov = (portrait ? 63 : 40) * fovK; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
-  fit(); addEventListener('resize', fit);
+  fit(); addEventListener('resize', fit); off.push(() => { removeEventListener('resize', fit); camera.fov = fov0; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
   api = {
     nudge: (deg) => north.nudge(deg),
     zoom: (k) => { fovK = THREE.MathUtils.clamp(fovK * k, 0.6, 1.6); fit(); try { localStorage.setItem('px-fov', String(fovK)); } catch { /* ignore */ } },
@@ -138,6 +147,7 @@ export async function startPhoneAR(camera: THREE.PerspectiveCamera, onHeading: (
   const want = new THREE.Quaternion(), qYaw = new THREE.Quaternion();
   let primed = false, last = performance.now();
   const tick = () => {
+    if (!live) return;
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
     north.step(dt);
     if (haveRel) {
@@ -151,5 +161,6 @@ export async function startPhoneAR(camera: THREE.PerspectiveCamera, onHeading: (
   };
   tick();
   document.body.classList.add('phone');
+  stopper = () => { live = false; api = null; off.forEach((f) => f()); document.body.classList.remove('phone'); };
   return { ok: true };
 }
